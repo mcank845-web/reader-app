@@ -52,6 +52,8 @@ public class TxtReadActivity extends AppCompatActivity {
     private int currentPage = 0;
     private int pendingOffset = 0;
     private boolean overlaysVisible = false;
+    private ReaderTtsController ttsController;
+    private int pendingTtsFeedChapter = -1;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
@@ -124,6 +126,39 @@ public class TxtReadActivity extends AppCompatActivity {
             applyStyle();
             repaginateCurrent(currentOffset());
         }));
+        ttsController = new ReaderTtsController(this, new ReaderTtsController.Host() {
+            @Override public long getTtsBookId() { return book != null ? book.id : -1L; }
+            @Override public int getTtsCurrentChapter() { return currentChapter; }
+            @Override public int getTtsPageCount() { return pages.size(); }
+            @Override public int getTtsCurrentPage() { return currentPage; }
+            @Override public int getTtsPageStart(int pageIndex) { return pages.get(pageIndex).start; }
+            @Override public int getTtsPageEnd(int pageIndex) { return pages.get(pageIndex).end; }
+            @Override public void jumpToTtsPage(int pageIndex) {
+                currentPage = pageIndex;
+                renderCurrentPage();
+                saveProgress();
+            }
+            @Override public void renderPageForTts() { renderCurrentPage(); }
+            @Override public void startTtsFromCurrentPage() {
+                if (book == null || index == null || index.chapters.isEmpty()) return;
+                String chTitle = index.chapters.get(currentChapter).title;
+                ReaderTtsController.startFromChapter(TxtReadActivity.this, book.id, book.title,
+                        currentChapter, chTitle, currentChapterText, currentOffset());
+            }
+            @Override public void requestNextChapterForTts(int nextChapterIndex) {
+                if (index == null || nextChapterIndex >= index.chapters.size()) {
+                    io.github.mcank845.reader.service.TtsPlaybackService.stop(TxtReadActivity.this);
+                    return;
+                }
+                pendingTtsFeedChapter = nextChapterIndex;
+                jumpChapter(nextChapterIndex, 0);
+            }
+        });
+        findViewById(R.id.btn_tts).setOnClickListener(v -> {
+            if (overlaysVisible) toggleOverlays();
+            ttsController.triggerStart();
+        });
+        ttsController.attach();
 
         currentChapter = book.progressChapter;
         pendingOffset = book.progressOffset;
@@ -152,6 +187,7 @@ public class TxtReadActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (ttsController != null) ttsController.detach();
         executor.shutdownNow();
     }
 
@@ -227,6 +263,13 @@ public class TxtReadActivity extends AppCompatActivity {
                     currentChapterText = text;
                     repaginateCurrent(gotoEnd ? Integer.MAX_VALUE : offset);
                     saveProgress();
+                    if (pendingTtsFeedChapter == chapterIdx && book != null && index != null) {
+                        pendingTtsFeedChapter = -1;
+                        String chTitle = index.chapters.get(chapterIdx).title;
+                        io.github.mcank845.reader.service.TtsPlaybackService.feedNextChapter(
+                                book.id, chapterIdx, chTitle,
+                                io.github.mcank845.reader.util.TtsSplitter.split(text));
+                    }
                 });
             } catch (Throwable t) {
                 runOnUiThread(() -> {
@@ -268,7 +311,11 @@ public class TxtReadActivity extends AppCompatActivity {
         TextPaginator.PageSpan span = pages.get(currentPage);
         int s = Math.max(0, Math.min(span.start, currentChapterText.length()));
         int e = Math.max(s, Math.min(span.end, currentChapterText.length()));
-        tvContent.setText(currentChapterText.subSequence(s, e));
+        CharSequence pageText = currentChapterText.subSequence(s, e);
+        if (ttsController != null) {
+            pageText = ttsController.applyHighlight(pageText, s, e);
+        }
+        tvContent.setText(pageText);
 
         TxtEngine.Chapter ch = index.chapters.get(currentChapter);
         tvHeader.setText(ch.title);

@@ -133,5 +133,81 @@ public class SettingsActivity extends AppCompatActivity {
         // About
         MaterialButton btnAbout = findViewById(R.id.btn_open_about);
         btnAbout.setOnClickListener(v -> startActivity(new Intent(this, AboutActivity.class)));
+
+        // TTS settings
+        EditText etTtsBaseUrl = findViewById(R.id.et_tts_base_url);
+        EditText etTtsApiKey = findViewById(R.id.et_tts_api_key);
+        EditText etTtsModel = findViewById(R.id.et_tts_model);
+        EditText etTtsVoice = findViewById(R.id.et_tts_voice);
+        TextView tvTtsSpeed = findViewById(R.id.tv_tts_speed_label);
+        SeekBar sbTtsSpeed = findViewById(R.id.sb_tts_speed);
+        MaterialButton btnSaveTts = findViewById(R.id.btn_save_tts);
+        MaterialButton btnTestTts = findViewById(R.id.btn_test_tts);
+
+        etTtsBaseUrl.setText(AppPrefs.getTtsBaseUrl(this));
+        etTtsApiKey.setText(AppPrefs.getTtsApiKey(this));
+        etTtsModel.setText(AppPrefs.getTtsModel(this));
+        etTtsVoice.setText(AppPrefs.getTtsVoice(this));
+        float currentTtsSpeed = AppPrefs.getTtsSpeed(this);
+        sbTtsSpeed.setProgress(Math.max(0, Math.min(15, Math.round((currentTtsSpeed - 0.5f) * 10f))));
+        tvTtsSpeed.setText(String.format(Locale.US, "默认语速：%.1fx", currentTtsSpeed));
+        sbTtsSpeed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                float sp = 0.5f + progress * 0.1f;
+                tvTtsSpeed.setText(String.format(Locale.US, "默认语速：%.1fx", sp));
+                if (fromUser) {
+                    AppPrefs.setTtsSpeed(SettingsActivity.this, sp);
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+            }
+        });
+
+        btnSaveTts.setOnClickListener(v -> {
+            AppPrefs.setTtsBaseUrl(this, etTtsBaseUrl.getText().toString());
+            AppPrefs.setTtsApiKey(this, etTtsApiKey.getText().toString());
+            AppPrefs.setTtsModel(this, etTtsModel.getText().toString());
+            AppPrefs.setTtsVoice(this, etTtsVoice.getText().toString());
+            Toast.makeText(this, "语音设置已保存", Toast.LENGTH_SHORT).show();
+        });
+
+        btnTestTts.setOnClickListener(v -> {
+            String baseUrl = etTtsBaseUrl.getText().toString().trim();
+            String apiKey = etTtsApiKey.getText().toString().trim();
+            String model = etTtsModel.getText().toString().trim();
+            String voice = etTtsVoice.getText().toString().trim();
+            float speed = 0.5f + sbTtsSpeed.getProgress() * 0.1f;
+            if (baseUrl.isEmpty()) {
+                Toast.makeText(this, "请先填写 Base URL", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            btnTestTts.setEnabled(false);
+            btnTestTts.setText("测试中...");
+            new Thread(() -> {
+                try {
+                    byte[] audio = io.github.mcank845.reader.util.TtsHttpClient.synthesize(
+                            baseUrl, apiKey, model, voice, speed, "测试");
+                    runOnUiThread(() -> {
+                        btnTestTts.setEnabled(true);
+                        btnTestTts.setText("测试连接");
+                        Toast.makeText(this, "连接成功，返回音频 " + Math.max(1, audio.length / 1024) + " KB", Toast.LENGTH_SHORT).show();
+                    });
+                } catch (Exception e) {
+                    String msg = e.getMessage() == null ? "连接失败" : e.getMessage();
+                    runOnUiThread(() -> {
+                        btnTestTts.setEnabled(true);
+                        btnTestTts.setText("测试连接");
+                        Toast.makeText(this, "连接失败：" + msg, Toast.LENGTH_LONG).show();
+                    });
+                }
+            }).start();
+        });
     }
 }

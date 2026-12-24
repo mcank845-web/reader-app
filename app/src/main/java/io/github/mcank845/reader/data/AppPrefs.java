@@ -22,6 +22,11 @@ public final class AppPrefs {
     public static final String KEY_READER_THEME = "reader_theme"; // paper | white | green | night
     public static final String KEY_TOMATO_PASSWORD = "tomato_password";
     public static final String KEY_TOMATO_DATA_DIR = "tomato_data_dir";
+    public static final String KEY_TTS_BASE_URL = "tts_base_url";
+    public static final String KEY_TTS_API_KEY = "tts_api_key";
+    public static final String KEY_TTS_MODEL = "tts_model";
+    public static final String KEY_TTS_VOICE = "tts_voice";
+    public static final String KEY_TTS_SPEED = "tts_speed";
 
     public static final String THEME_SYSTEM = "system";
     public static final String THEME_LIGHT = "light";
@@ -162,5 +167,48 @@ public final class AppPrefs {
 
     public static void setTomatoDataDir(Context ctx, String dir) {
         prefs(ctx).edit().putString(KEY_TOMATO_DATA_DIR, dir == null ? "" : dir.trim()).apply();
+    }
+
+    public static String getTtsBaseUrl(Context ctx) {
+        return prefs(ctx).getString(KEY_TTS_BASE_URL, "");
+    }
+
+    public static void setTtsBaseUrl(Context ctx, String url) {
+        prefs(ctx).edit().putString(KEY_TTS_BASE_URL, url == null ? "" : url.trim()).apply();
+    }
+
+    public static String getTtsApiKey(Context ctx) {
+        return prefs(ctx).getString(KEY_TTS_API_KEY, "");
+    }
+
+    public static void setTtsApiKey(Context ctx, String apiKey) {
+        prefs(ctx).edit().putString(KEY_TTS_API_KEY, apiKey == null ? "" : apiKey.trim()).apply();
+    }
+
+    public static String getTtsModel(Context ctx) {
+        String m = prefs(ctx).getString(KEY_TTS_MODEL, "tts-1");
+        return (m == null || m.trim().isEmpty()) ? "tts-1" : m.trim();
+    }
+
+    public static void setTtsModel(Context ctx, String model) {
+        prefs(ctx).edit().putString(KEY_TTS_MODEL, model == null ? "tts-1" : model.trim()).apply();
+    }
+
+    public static String getTtsVoice(Context ctx) {
+        String v = prefs(ctx).getString(KEY_TTS_VOICE, "alloy");
+        return (v == null || v.trim().isEmpty()) ? "alloy" : v.trim();
+    }
+
+    public static void setTtsVoice(Context ctx, String voice) {
+        prefs(ctx).edit().putString(KEY_TTS_VOICE, voice == null ? "alloy" : voice.trim()).apply();
+    }
+
+    public static float getTtsSpeed(Context ctx) {
+        return prefs(ctx).getFloat(KEY_TTS_SPEED, 1.0f);
+    }
+
+    public static void setTtsSpeed(Context ctx, float speed) {
+        float clamped = Math.max(0.5f, Math.min(2.0f, speed));
+        prefs(ctx).edit().putFloat(KEY_TTS_SPEED, clamped).apply();
     }
 }
