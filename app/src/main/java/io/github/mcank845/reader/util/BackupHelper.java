@@ -161,6 +161,33 @@ public final class BackupHelper {
                     }
                 }
                 bj.put("coverHistory", histArr);
+
+                List<io.github.mcank845.reader.data.BookNoteRecord> notes = db.listNotes(b.id);
+                JSONArray notesArr = new JSONArray();
+                for (io.github.mcank845.reader.data.BookNoteRecord n : notes) {
+                    JSONObject nj = new JSONObject();
+                    nj.put("chapterIndex", n.chapterIndex);
+                    nj.put("chapterTitle", n.chapterTitle);
+                    nj.put("startOffset", n.startOffset);
+                    nj.put("endOffset", n.endOffset);
+                    nj.put("quoteText", n.quoteText);
+                    nj.put("noteText", n.noteText);
+                    notesArr.put(nj);
+                }
+                bj.put("notes", notesArr);
+
+                List<io.github.mcank845.reader.data.BookBookmarkRecord> bookmarks = db.listBookmarks(b.id);
+                JSONArray bmArr = new JSONArray();
+                for (io.github.mcank845.reader.data.BookBookmarkRecord bm : bookmarks) {
+                    JSONObject bmj = new JSONObject();
+                    bmj.put("chapterIndex", bm.chapterIndex);
+                    bmj.put("chapterTitle", bm.chapterTitle);
+                    bmj.put("offset", bm.offset);
+                    bmj.put("snippet", bm.snippet);
+                    bmArr.put(bmj);
+                }
+                bj.put("bookmarks", bmArr);
+
                 booksArr.put(bj);
             }
             root.put("books", booksArr);
@@ -316,6 +343,28 @@ public final class BackupHelper {
                             if (copied != null) {
                                 db.addCoverHistory(newBookId, copied, hj.optString("label", "历史封面"));
                             }
+                        }
+                    }
+                    JSONArray notesArr = bj.optJSONArray("notes");
+                    if (notesArr != null) {
+                        for (int ni = 0; ni < notesArr.length(); ni++) {
+                            JSONObject nj = notesArr.getJSONObject(ni);
+                            db.insertNote(newBookId, nj.optInt("chapterIndex", 0),
+                                    nj.optString("chapterTitle", ""),
+                                    nj.optInt("startOffset", 0),
+                                    nj.optInt("endOffset", 0),
+                                    nj.optString("quoteText", ""),
+                                    nj.optString("noteText", ""));
+                        }
+                    }
+                    JSONArray bmArr = bj.optJSONArray("bookmarks");
+                    if (bmArr != null) {
+                        for (int bi = 0; bi < bmArr.length(); bi++) {
+                            JSONObject bmj = bmArr.getJSONObject(bi);
+                            db.insertBookmark(newBookId, bmj.optInt("chapterIndex", 0),
+                                    bmj.optString("chapterTitle", ""),
+                                    bmj.optInt("offset", 0),
+                                    bmj.optString("snippet", ""));
                         }
                     }
                     restoredBooks++;

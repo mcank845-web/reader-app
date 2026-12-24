@@ -77,14 +77,33 @@ public class EpubReadActivity extends AppCompatActivity {
     private String searchHighlightKeyword = null;
     private int searchHighlightChapter = -1;
     private int searchHighlightOffset = -1;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private boolean pendingExportMarkdown = true;
+
+    private final androidx.activity.result.ActivityResultLauncher<String> notesExportLauncher =
+            registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/*"), uri -> {
+                if (uri == null || bookRecord == null) return;
+                final boolean md = pendingExportMarkdown;
+                executor.execute(() -> {
+                    try {
+                        java.util.List<io.github.mcank845.reader.data.BookNoteRecord> notes = db.listNotes(bookRecord.id);
+                        java.util.List<io.github.mcank845.reader.data.BookBookmarkRecord> bms = db.listBookmarks(bookRecord.id);
+                        String content = md
+                                ? io.github.mcank845.reader.util.NotesExportHelper.formatMarkdown(bookRecord, notes, bms)
+                                : io.github.mcank845.reader.util.NotesExportHelper.formatPlainText(bookRecord, notes, bms);
+                        io.github.mcank845.reader.util.NotesExportHelper.writeToUri(getApplicationContext(), uri, content);
+                        runOnUiThread(() -> Toast.makeText(this, "笔记导出成功", Toast.LENGTH_SHORT).show());
+                    } catch (Throwable t) {
+                        runOnUiThread(() -> Toast.makeText(this, "导出失败", Toast.LENGTH_SHORT).show());
+                    }
+                });
+            });
 
     private EpubChapterRenderer.RenderedChapter rendered;
     private List<Page> pages = Collections.emptyList();
     private List<TocNode> rawToc = Collections.emptyList();
     private java.util.Map<String, String> spanVolumeTitles = Collections.emptyMap();
     private List<FlatTocItem> flatToc = Collections.emptyList();
-
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -192,6 +211,10 @@ public class EpubReadActivity extends AppCompatActivity {
         findViewById(R.id.btn_reader_search).setOnClickListener(v -> {
             if (overlaysVisible) toggleOverlays();
             showInBookSearch();
+        });
+        findViewById(R.id.btn_reader_notes).setOnClickListener(v -> {
+            if (overlaysVisible) toggleOverlays();
+            showNotesMenu();
         });
         ttsController.attach();
 
@@ -443,6 +466,21 @@ public class EpubReadActivity extends AppCompatActivity {
         int s = Math.max(0, Math.min(page.getStart(), rendered.text.length()));
         int e = Math.max(s, Math.min(page.getEnd(), rendered.text.length()));
         CharSequence pageText = rendered.text.subSequence(s, e);
+        if (bookRecord != null) {
+            java.util.List<io.github.mcank845.reader.data.BookNoteRecord> chNotes = db.listNotesForChapter(bookRecord.id, currentChapter);
+            if (!chNotes.isEmpty()) {
+                android.text.SpannableString ss = new android.text.SpannableString(pageText.toString());
+                for (io.github.mcank845.reader.data.BookNoteRecord n : chNotes) {
+                    int ns = Math.max(s, n.startOffset) - s;
+                    int ne = Math.min(e, n.endOffset) - s;
+                    if (ne > ns && ns >= 0 && ne <= ss.length()) {
+                        ss.setSpan(new android.text.style.BackgroundColorSpan(0x444FC3F7), ns, ne,
+                                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                }
+                pageText = ss;
+            }
+        }
         if (searchHighlightKeyword != null && searchHighlightChapter == currentChapter
                 && searchHighlightOffset >= s && searchHighlightOffset < e) {
             int rel = searchHighlightOffset - s;
@@ -506,6 +544,38 @@ public class EpubReadActivity extends AppCompatActivity {
         toolbar.setVisibility(vis);
         bottomBar.setVisibility(vis);
         updateSystemBarIcons();
+    }
+
+    private void showNotesMenu() {
+        NotesBookmarksDialog.showMenu(this, new NotesBookmarksDialog.Host() {
+            @Override public BookRecord getBook() { return bookRecord; }
+            @Override public int getCurrentChapter() { return currentChapter; }
+            @Override public String getCurrentChapterTitle() {
+                return tvHeader.getText() == null ? "" : tvHeader.getText().toString();
+            }
+            @Override public int getCurrentPageStart() {
+                return pages.isEmpty() ? 0 : pages.get(Math.max(0, Math.min(currentPage, pages.size() - 1))).getStart();
+            }
+            @Override public int getCurrentPageEnd() {
+                return pages.isEmpty() ? 0 : pages.get(Math.max(0, Math.min(currentPage, pages.size() - 1))).getEnd();
+            }
+            @Override public CharSequence getCurrentPageText() { return tvContent.getText(); }
+            @Override public void jumpToPosition(int chapterIndex, int offset) {
+                if (chapterIndex == currentChapter && rendered != null) {
+                    currentPage = findPageForOffset(pages, offset);
+                    renderCurrentPage();
+                    saveProgress();
+                } else {
+                    loadChapter(chapterIndex, offset, null);
+                }
+            }
+            @Override public void onNotesChanged() { renderCurrentPage(); }
+            @Override public void requestExportNotes(boolean markdown) {
+                if (bookRecord == null) return;
+                pendingExportMarkdown = markdown;
+                notesExportLauncher.launch(bookRecord.title + "-笔记." + (markdown ? "md" : "txt"));
+            }
+        });
     }
 
     private void showInBookSearch() {

@@ -16,7 +16,7 @@ import java.util.List;
  */
 public final class BookDatabaseHelper extends SQLiteOpenHelper {
     private static final String DB_NAME = "reader_library.db";
-    private static final int DB_VERSION = 2;
+    private static final int DB_VERSION = 3;
 
     private static final String TABLE_BOOKS = "books";
     private static final String COL_ID = "id";
@@ -44,6 +44,9 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
     private static final String COL_COVER_BOOK_ID = "book_id";
     private static final String COL_COVER_LABEL = "label";
     private static final String COL_COVER_CREATED_AT = "created_at";
+
+    private static final String TABLE_NOTES = "book_notes";
+    private static final String TABLE_BOOKMARKS = "book_bookmarks";
 
     public static final String SORT_RECENT = "recent";
     public static final String SORT_TITLE = "title";
@@ -86,6 +89,7 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
                 + COL_FOLDER_ID + " INTEGER"
                 + ")");
         createV2Tables(db);
+        createV3Tables(db);
     }
 
     @Override
@@ -103,6 +107,33 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
             }
             createV2Tables(db);
         }
+        if (oldVersion < 3) {
+            createV3Tables(db);
+        }
+    }
+
+    private static void createV3Tables(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS " + TABLE_NOTES + " ("
+                + COL_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, "
+                + "book_id INTEGER NOT NULL, "
+                + "chapter_index INTEGER NOT NULL, "
+                + "chapter_title TEXT NOT NULL DEFAULT '', "
+                + "start_offset INTEGER NOT NULL DEFAULT 0, "
+                + "end_offset INTEGER NOT NULL DEFAULT 0, "
+                + "quote_text TEXT NOT NULL DEFAULT '', "
+                + "note_text TEXT NOT NULL DEFAULT '', "
+                + "created_at INTEGER NOT NULL DEFAULT 0, "
+                + "updated_at INTEGER NOT NULL DEFAULT 0"
+                + ")");
+        db.execSQL("CREATE TABLE IF NOT EXISTS " + TABLE_BOOKMARKS + " ("
+                + COL_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, "
+                + "book_id INTEGER NOT NULL, "
+                + "chapter_index INTEGER NOT NULL, "
+                + "chapter_title TEXT NOT NULL DEFAULT '', "
+                + "offset INTEGER NOT NULL DEFAULT 0, "
+                + "snippet TEXT NOT NULL DEFAULT '', "
+                + "created_at INTEGER NOT NULL DEFAULT 0"
+                + ")");
     }
 
     private static void createV2Tables(SQLiteDatabase db) {
@@ -345,12 +376,122 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         db.beginTransaction();
         try {
             db.delete(TABLE_COVERS, null, null);
+            db.delete(TABLE_NOTES, null, null);
+            db.delete(TABLE_BOOKMARKS, null, null);
             db.delete(TABLE_BOOKS, null, null);
             db.delete(TABLE_FOLDERS, null, null);
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
         }
+    }
+
+    public synchronized long insertNote(long bookId, int chapterIndex, String chapterTitle,
+                                        int startOffset, int endOffset, String quoteText, String noteText) {
+        long now = System.currentTimeMillis();
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("book_id", bookId);
+        cv.put("chapter_index", chapterIndex);
+        cv.put("chapter_title", chapterTitle == null ? "" : chapterTitle);
+        cv.put("start_offset", startOffset);
+        cv.put("end_offset", endOffset);
+        cv.put("quote_text", quoteText == null ? "" : quoteText);
+        cv.put("note_text", noteText == null ? "" : noteText);
+        cv.put("created_at", now);
+        cv.put("updated_at", now);
+        return db.insert(TABLE_NOTES, null, cv);
+    }
+
+    public synchronized void updateNote(long noteId, String noteText) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("note_text", noteText == null ? "" : noteText);
+        cv.put("updated_at", System.currentTimeMillis());
+        db.update(TABLE_NOTES, cv, COL_ID + "=?", new String[]{String.valueOf(noteId)});
+    }
+
+    public synchronized void deleteNote(long noteId) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.delete(TABLE_NOTES, COL_ID + "=?", new String[]{String.valueOf(noteId)});
+    }
+
+    public synchronized List<BookNoteRecord> listNotes(long bookId) {
+        List<BookNoteRecord> out = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT id, book_id, chapter_index, chapter_title, start_offset, end_offset, quote_text, note_text, created_at, updated_at "
+                        + "FROM " + TABLE_NOTES + " WHERE book_id=? ORDER BY chapter_index ASC, start_offset ASC, id DESC",
+                new String[]{String.valueOf(bookId)})) {
+            while (c.moveToNext()) {
+                out.add(new BookNoteRecord(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3),
+                        c.getInt(4), c.getInt(5), c.getString(6), c.getString(7), c.getLong(8), c.getLong(9)));
+            }
+        }
+        return out;
+    }
+
+    public synchronized List<BookNoteRecord> listNotesForChapter(long bookId, int chapterIndex) {
+        List<BookNoteRecord> out = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT id, book_id, chapter_index, chapter_title, start_offset, end_offset, quote_text, note_text, created_at, updated_at "
+                        + "FROM " + TABLE_NOTES + " WHERE book_id=? AND chapter_index=? ORDER BY start_offset ASC",
+                new String[]{String.valueOf(bookId), String.valueOf(chapterIndex)})) {
+            while (c.moveToNext()) {
+                out.add(new BookNoteRecord(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3),
+                        c.getInt(4), c.getInt(5), c.getString(6), c.getString(7), c.getLong(8), c.getLong(9)));
+            }
+        }
+        return out;
+    }
+
+    public synchronized long insertBookmark(long bookId, int chapterIndex, String chapterTitle,
+                                            int offset, String snippet) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("book_id", bookId);
+        cv.put("chapter_index", chapterIndex);
+        cv.put("chapter_title", chapterTitle == null ? "" : chapterTitle);
+        cv.put("offset", offset);
+        cv.put("snippet", snippet == null ? "" : snippet);
+        cv.put("created_at", System.currentTimeMillis());
+        return db.insert(TABLE_BOOKMARKS, null, cv);
+    }
+
+    public synchronized void deleteBookmark(long bookmarkId) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.delete(TABLE_BOOKMARKS, COL_ID + "=?", new String[]{String.valueOf(bookmarkId)});
+    }
+
+    public synchronized BookBookmarkRecord findBookmarkAt(long bookId, int chapterIndex, int pageStart, int pageEnd) {
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT id, book_id, chapter_index, chapter_title, offset, snippet, created_at "
+                        + "FROM " + TABLE_BOOKMARKS + " WHERE book_id=? AND chapter_index=? AND offset>=? AND offset<? LIMIT 1",
+                new String[]{String.valueOf(bookId), String.valueOf(chapterIndex),
+                        String.valueOf(pageStart), String.valueOf(Math.max(pageStart + 1, pageEnd))})) {
+            if (c.moveToFirst()) {
+                return new BookBookmarkRecord(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3),
+                        c.getInt(4), c.getString(5), c.getLong(6));
+            }
+        }
+        return null;
+    }
+
+    public synchronized List<BookBookmarkRecord> listBookmarks(long bookId) {
+        List<BookBookmarkRecord> out = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT id, book_id, chapter_index, chapter_title, offset, snippet, created_at "
+                        + "FROM " + TABLE_BOOKMARKS + " WHERE book_id=? ORDER BY chapter_index ASC, offset ASC",
+                new String[]{String.valueOf(bookId)})) {
+            while (c.moveToNext()) {
+                out.add(new BookBookmarkRecord(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3),
+                        c.getInt(4), c.getString(5), c.getLong(6)));
+            }
+        }
+        return out;
     }
 
     public synchronized void renameFolder(long id, String newName) {

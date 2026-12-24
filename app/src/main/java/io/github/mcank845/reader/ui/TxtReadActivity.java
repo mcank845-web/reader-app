@@ -57,8 +57,27 @@ public class TxtReadActivity extends AppCompatActivity {
     private String searchHighlightKeyword = null;
     private int searchHighlightChapter = -1;
     private int searchHighlightOffset = -1;
-
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private boolean pendingExportMarkdown = true;
+
+    private final androidx.activity.result.ActivityResultLauncher<String> notesExportLauncher =
+            registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/*"), uri -> {
+                if (uri == null || book == null) return;
+                final boolean md = pendingExportMarkdown;
+                executor.execute(() -> {
+                    try {
+                        java.util.List<io.github.mcank845.reader.data.BookNoteRecord> notes = db.listNotes(book.id);
+                        java.util.List<io.github.mcank845.reader.data.BookBookmarkRecord> bms = db.listBookmarks(book.id);
+                        String content = md
+                                ? io.github.mcank845.reader.util.NotesExportHelper.formatMarkdown(book, notes, bms)
+                                : io.github.mcank845.reader.util.NotesExportHelper.formatPlainText(book, notes, bms);
+                        io.github.mcank845.reader.util.NotesExportHelper.writeToUri(getApplicationContext(), uri, content);
+                        runOnUiThread(() -> Toast.makeText(this, "笔记导出成功", Toast.LENGTH_SHORT).show());
+                    } catch (Throwable t) {
+                        runOnUiThread(() -> Toast.makeText(this, "导出失败", Toast.LENGTH_SHORT).show());
+                    }
+                });
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -164,6 +183,10 @@ public class TxtReadActivity extends AppCompatActivity {
         findViewById(R.id.btn_reader_search).setOnClickListener(v -> {
             if (overlaysVisible) toggleOverlays();
             showInBookSearch();
+        });
+        findViewById(R.id.btn_reader_notes).setOnClickListener(v -> {
+            if (overlaysVisible) toggleOverlays();
+            showNotesMenu();
         });
         ttsController.attach();
 
@@ -319,6 +342,21 @@ public class TxtReadActivity extends AppCompatActivity {
         int s = Math.max(0, Math.min(span.start, currentChapterText.length()));
         int e = Math.max(s, Math.min(span.end, currentChapterText.length()));
         CharSequence pageText = currentChapterText.subSequence(s, e);
+        if (book != null) {
+            java.util.List<io.github.mcank845.reader.data.BookNoteRecord> chNotes = db.listNotesForChapter(book.id, currentChapter);
+            if (!chNotes.isEmpty()) {
+                android.text.SpannableString ss = new android.text.SpannableString(pageText.toString());
+                for (io.github.mcank845.reader.data.BookNoteRecord n : chNotes) {
+                    int ns = Math.max(s, n.startOffset) - s;
+                    int ne = Math.min(e, n.endOffset) - s;
+                    if (ne > ns && ns >= 0 && ne <= ss.length()) {
+                        ss.setSpan(new android.text.style.BackgroundColorSpan(0x444FC3F7), ns, ne,
+                                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                }
+                pageText = ss;
+            }
+        }
         if (searchHighlightKeyword != null && searchHighlightChapter == currentChapter
                 && searchHighlightOffset >= s && searchHighlightOffset < e) {
             int rel = searchHighlightOffset - s;
@@ -385,6 +423,38 @@ public class TxtReadActivity extends AppCompatActivity {
         toolbar.setVisibility(vis);
         bottomBar.setVisibility(vis);
         updateSystemBarIcons();
+    }
+
+    private void showNotesMenu() {
+        NotesBookmarksDialog.showMenu(this, new NotesBookmarksDialog.Host() {
+            @Override public BookRecord getBook() { return book; }
+            @Override public int getCurrentChapter() { return currentChapter; }
+            @Override public String getCurrentChapterTitle() {
+                return (index != null && currentChapter >= 0 && currentChapter < index.chapters.size())
+                        ? index.chapters.get(currentChapter).title : "";
+            }
+            @Override public int getCurrentPageStart() {
+                return pages.isEmpty() ? 0 : pages.get(Math.max(0, Math.min(currentPage, pages.size() - 1))).start;
+            }
+            @Override public int getCurrentPageEnd() {
+                return pages.isEmpty() ? 0 : pages.get(Math.max(0, Math.min(currentPage, pages.size() - 1))).end;
+            }
+            @Override public CharSequence getCurrentPageText() { return tvContent.getText(); }
+            @Override public void jumpToPosition(int chapterIndex, int offset) {
+                if (chapterIndex == currentChapter) {
+                    repaginateCurrent(offset);
+                    saveProgress();
+                } else {
+                    jumpChapter(chapterIndex, offset);
+                }
+            }
+            @Override public void onNotesChanged() { renderCurrentPage(); }
+            @Override public void requestExportNotes(boolean markdown) {
+                if (book == null) return;
+                pendingExportMarkdown = markdown;
+                notesExportLauncher.launch(book.title + "-笔记." + (markdown ? "md" : "txt"));
+            }
+        });
     }
 
     private void showInBookSearch() {
