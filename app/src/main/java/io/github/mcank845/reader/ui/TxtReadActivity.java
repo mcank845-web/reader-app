@@ -1,16 +1,20 @@
 package io.github.mcank845.reader.ui;
 
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextPaint;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -29,6 +33,7 @@ import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
 import io.github.mcank845.reader.data.ReadingStatsTracker;
 import io.github.mcank845.reader.util.BookRouter;
+import io.github.mcank845.reader.util.ReaderBackgroundController;
 import io.github.mcank845.reader.util.SwipeTapHelper;
 import io.github.mcank845.reader.util.SystemBarsHelper;
 import io.github.mcank845.reader.util.TextPaginator;
@@ -60,6 +65,13 @@ public class TxtReadActivity extends AppCompatActivity {
     private int searchHighlightOffset = -1;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private boolean pendingExportMarkdown = true;
+    private ReaderBackgroundController backgroundController;
+    private ReaderStyleDialog styleDialog;
+
+    private final ActivityResultLauncher<String[]> bgPickerLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+                if (uri != null) importCustomBackground(uri);
+            });
 
     private final androidx.activity.result.ActivityResultLauncher<String> notesExportLauncher =
             registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/*"), uri -> {
@@ -104,6 +116,10 @@ public class TxtReadActivity extends AppCompatActivity {
         progressBar = findViewById(R.id.progress_bar);
         toolbar = findViewById(R.id.reader_toolbar);
         bottomBar = findViewById(R.id.reader_bottom_bar);
+        backgroundController = new ReaderBackgroundController(
+                this,
+                (ImageView) findViewById(R.id.iv_reader_bg),
+                findViewById(R.id.view_reader_bg_mask));
         SystemBarsHelper.applyReaderInsets(
                 root, findViewById(R.id.reader_content_wrapper), toolbar, bottomBar);
 
@@ -145,10 +161,21 @@ public class TxtReadActivity extends AppCompatActivity {
         findViewById(R.id.btn_prev_page).setOnClickListener(v -> turnPrevPage());
         findViewById(R.id.btn_next_page).setOnClickListener(v -> turnNextPage());
         findViewById(R.id.btn_toc).setOnClickListener(v -> showTocDialog());
-        findViewById(R.id.btn_style).setOnClickListener(v -> ReaderStyleDialog.show(this, () -> {
-            applyStyle();
-            repaginateCurrent(currentOffset());
-        }));
+        findViewById(R.id.btn_style).setOnClickListener(v ->
+                styleDialog = ReaderStyleDialog.show(this, new ReaderStyleDialog.Host() {
+                    @Override
+                    public void onPickBackgroundImageRequested() {
+                        bgPickerLauncher.launch(new String[]{"image/*"});
+                    }
+
+                    @Override
+                    public void onBackgroundLiveChanged() {
+                        if (backgroundController != null) backgroundController.refresh();
+                    }
+                }, () -> {
+                    applyStyle();
+                    repaginateCurrent(currentOffset());
+                }));
         ttsController = new ReaderTtsController(this, new ReaderTtsController.Host() {
             @Override public long getTtsBookId() { return book != null ? book.id : -1L; }
             @Override public int getTtsCurrentChapter() { return currentChapter; }
@@ -226,8 +253,31 @@ public class TxtReadActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (backgroundController != null) backgroundController.release();
         if (ttsController != null) ttsController.detach();
         executor.shutdownNow();
+    }
+
+    private void importCustomBackground(Uri uri) {
+        Toast.makeText(this, "正在处理背景图片…", Toast.LENGTH_SHORT).show();
+        executor.execute(() -> {
+            try {
+                ReaderBackgroundController.importFromUri(getApplicationContext(), uri);
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    applyStyle();
+                    if (styleDialog != null) styleDialog.refreshBackgroundStatus();
+                    Toast.makeText(this, "已设置自定义背景", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    String msg = t.getMessage() == null ? "未知错误" : t.getMessage();
+                    Toast.makeText(this, "设置背景失败：" + msg, Toast.LENGTH_LONG).show();
+                    if (styleDialog != null) styleDialog.refreshBackgroundStatus();
+                });
+            }
+        });
     }
 
     private void applyStyle() {
@@ -244,6 +294,7 @@ public class TxtReadActivity extends AppCompatActivity {
         tvContent.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
         tvContent.setLineSpacing(0f, spacing);
         tvContent.setTypeface(AppPrefs.resolveTypeface(this));
+        if (backgroundController != null) backgroundController.refresh();
         updateSystemBarIcons();
     }
 

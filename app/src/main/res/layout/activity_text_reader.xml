@@ -6,6 +6,25 @@
     android:layout_height="match_parent"
     android:background="@color/reader_bg_paper">
 
+    <!-- 1.9.0 Custom reader background: user-imported image (centerCrop) + theme-adaptive mask,
+         both drawn under the page text. Hidden when no custom background is set. -->
+    <ImageView
+        android:id="@+id/iv_reader_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/view_reader_bg_mask"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/reader_content_wrapper"
         android:layout_width="match_parent"

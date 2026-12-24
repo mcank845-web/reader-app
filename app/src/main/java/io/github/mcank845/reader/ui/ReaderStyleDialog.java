@@ -1,26 +1,76 @@
 package io.github.mcank845.reader.ui;
 
+import android.app.Activity;
 import android.content.Context;
+import android.util.DisplayMetrics;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.Button;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.ContextCompat;
+
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.Locale;
 
 import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.data.AppPrefs;
+import io.github.mcank845.reader.util.ReaderBackgroundController;
 
+/**
+ * Reader typography / theme / custom background dialog (1.9.0 dark archive style).
+ *
+ * <p>Custom background edits (pick image, reset to default, mask slider) are applied live through
+ * {@link Host#onBackgroundLiveChanged()} so the reader refreshes immediately; typography and
+ * theme choices still commit on 「应用」.</p>
+ */
 public final class ReaderStyleDialog {
-    private ReaderStyleDialog() {
+    public interface Host {
+        /** Ask the host activity to launch the SAF image picker (OpenDocument image/*). */
+        void onPickBackgroundImageRequested();
+
+        /** Background image or mask changed; refresh the reader view immediately. */
+        void onBackgroundLiveChanged();
     }
 
-    public static void show(Context context, Runnable onApplied) {
-        View view = LayoutInflater.from(context).inflate(R.layout.dialog_reader_style, null);
+    private final Context context;
+    private final View view;
+    private final TextView tvBgStatus;
+    private final TextView tvBgDim;
+    private final SeekBar sbBgDim;
+    private AlertDialog dialog;
+
+    private ReaderStyleDialog(Context context) {
+        this.context = context;
+        this.view = LayoutInflater.from(context).inflate(R.layout.dialog_reader_style, null);
+        this.tvBgStatus = view.findViewById(R.id.tv_custom_bg_status);
+        this.tvBgDim = view.findViewById(R.id.tv_style_bg_dim);
+        this.sbBgDim = view.findViewById(R.id.sb_style_bg_dim);
+    }
+
+    public static ReaderStyleDialog show(Activity activity, Host host, Runnable onApplied) {
+        ReaderStyleDialog d = new ReaderStyleDialog(activity);
+        d.open(activity, host, onApplied);
+        return d;
+    }
+
+    /** Refreshes the "current background" label (call after the SAF picker result is imported). */
+    public void refreshBackgroundStatus() {
+        boolean custom = AppPrefs.hasCustomReaderBackground(context);
+        tvBgStatus.setText(custom ? "当前背景：自定义图片" : "当前背景：默认（跟随主题底色）");
+        tvBgStatus.setTextColor(ContextCompat.getColor(context,
+                custom ? R.color.archive_accent : R.color.archive_text_secondary));
+    }
+
+    private void open(Activity activity, Host host, Runnable onApplied) {
         TextView tvSize = view.findViewById(R.id.tv_style_size);
         SeekBar sbSize = view.findViewById(R.id.sb_style_size);
         TextView tvSpacing = view.findViewById(R.id.tv_style_spacing);
@@ -84,7 +134,46 @@ public final class ReaderStyleDialog {
             ((RadioButton) view.findViewById(R.id.rb_bg_paper)).setChecked(true);
         }
 
-        new AlertDialog.Builder(context)
+        // --- 1.9.0 Custom background section ---
+        refreshBackgroundStatus();
+
+        view.findViewById(R.id.btn_pick_bg_image).setOnClickListener(v -> {
+            if (host != null) host.onPickBackgroundImageRequested();
+        });
+
+        view.findViewById(R.id.btn_reset_bg_image).setOnClickListener(v -> {
+            ReaderBackgroundController.clearCustomBackground(context);
+            refreshBackgroundStatus();
+            if (host != null) host.onBackgroundLiveChanged();
+            Toast.makeText(context, "已恢复默认背景", Toast.LENGTH_SHORT).show();
+        });
+
+        int maxDimPercent = Math.round(AppPrefs.READER_BG_DIM_MAX * 100f);
+        int dimPercent = Math.max(0, Math.min(maxDimPercent,
+                Math.round(AppPrefs.getReaderBackgroundDim(context) * 100f)));
+        sbBgDim.setMax(maxDimPercent);
+        sbBgDim.setProgress(dimPercent);
+        tvBgDim.setText("背景遮罩：" + dimPercent + "%");
+        sbBgDim.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                tvBgDim.setText("背景遮罩：" + progress + "%");
+                if (fromUser) {
+                    AppPrefs.setReaderBackgroundDim(context, progress / 100f);
+                    if (host != null) host.onBackgroundLiveChanged();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+            }
+        });
+
+        dialog = new MaterialAlertDialogBuilder(context, R.style.Theme_ReaderApp_Dialog)
                 .setTitle("阅读排版")
                 .setView(view)
                 .setPositiveButton("应用", (d, w) -> {
@@ -115,6 +204,20 @@ public final class ReaderStyleDialog {
                     }
                 })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+        dialog.show();
+
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawableResource(R.drawable.bg_archive_dialog);
+            DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+            window.setLayout(Math.round(dm.widthPixels * 0.92f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        int accent = ContextCompat.getColor(context, R.color.archive_accent);
+        int secondary = ContextCompat.getColor(context, R.color.archive_text_secondary);
+        Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (positive != null) positive.setTextColor(accent);
+        Button negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        if (negative != null) negative.setTextColor(secondary);
     }
 }

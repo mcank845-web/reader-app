@@ -98,6 +98,7 @@ public final class BackupHelper {
         prefsJson.put("lineSpacing", AppPrefs.getLineSpacing(ctx));
         prefsJson.put("fontFamily", AppPrefs.getFontFamily(ctx));
         prefsJson.put("readerTheme", AppPrefs.getReaderTheme(ctx));
+        prefsJson.put("readerBgDim", AppPrefs.getReaderBackgroundDim(ctx));
         prefsJson.put("ttsBaseUrl", AppPrefs.getTtsBaseUrl(ctx));
         prefsJson.put("ttsModel", AppPrefs.getTtsModel(ctx));
         prefsJson.put("ttsVoice", AppPrefs.getTtsVoice(ctx));
@@ -220,6 +221,18 @@ public final class BackupHelper {
             }
             root.put("readingSessions", sessionsArr);
 
+            // 1.9.0 custom reader background: export only the user-imported file stored in
+            // filesDir/reader_bg (never arbitrary absolute paths). Older backups simply omit it.
+            String bgPath = AppPrefs.getReaderBackgroundPath(ctx);
+            if (!bgPath.isEmpty() && ReaderBackgroundController.isInBgDir(ctx, bgPath)) {
+                File bgFile = new File(bgPath);
+                if (bgFile.isFile()) {
+                    String bgEntry = "reader_bg/" + bgFile.getName();
+                    writeFileEntry(zos, bgEntry, bgFile);
+                    prefsJson.put("readerBgEntry", bgEntry);
+                }
+            }
+
             zos.putNextEntry(new ZipEntry(MANIFEST_ENTRY));
             zos.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
             zos.closeEntry();
@@ -283,11 +296,18 @@ public final class BackupHelper {
                 if (prefsJson.has("lineSpacing")) AppPrefs.setLineSpacing(ctx, (float) prefsJson.optDouble("lineSpacing", 1.5));
                 if (prefsJson.has("fontFamily")) AppPrefs.setFontFamily(ctx, prefsJson.optString("fontFamily", "sans"));
                 if (prefsJson.has("readerTheme")) AppPrefs.setReaderTheme(ctx, prefsJson.optString("readerTheme", AppPrefs.READER_PAPER));
+                if (prefsJson.has("readerBgDim")) {
+                    AppPrefs.setReaderBackgroundDim(ctx, (float) prefsJson.optDouble("readerBgDim", AppPrefs.READER_BG_DIM_DEFAULT));
+                } else if (overwriteExisting) {
+                    AppPrefs.setReaderBackgroundDim(ctx, AppPrefs.READER_BG_DIM_DEFAULT);
+                }
                 if (prefsJson.has("ttsBaseUrl")) AppPrefs.setTtsBaseUrl(ctx, prefsJson.optString("ttsBaseUrl", ""));
                 if (prefsJson.has("ttsModel")) AppPrefs.setTtsModel(ctx, prefsJson.optString("ttsModel", "tts-1"));
                 if (prefsJson.has("ttsVoice")) AppPrefs.setTtsVoice(ctx, prefsJson.optString("ttsVoice", "alloy"));
                 if (prefsJson.has("ttsSpeed")) AppPrefs.setTtsSpeed(ctx, (float) prefsJson.optDouble("ttsSpeed", 1.0));
             }
+            // 1.9.0 custom reader background file (restore/replace, or clear on overwrite if absent).
+            restoreReaderBackground(ctx, tmpDir, prefsJson, overwriteExisting);
 
             Map<Long, Long> folderIdMap = new HashMap<>();
             int restoredFolders = 0;
@@ -456,6 +476,33 @@ public final class BackupHelper {
             return new RestoreSummary(restoredBooks, skippedDuplicates, restoredFolders, restoredSessions);
         } finally {
             deleteRecursive(tmpDir);
+        }
+    }
+
+    /**
+     * Restores the custom reader background stored in the backup (if any) into filesDir/reader_bg.
+     * Merge mode without a background entry keeps the current local background; overwrite mode
+     * without a background entry clears it so the restored state matches the backup exactly.
+     */
+    private static void restoreReaderBackground(Context ctx, File tmpDir, JSONObject prefsJson,
+                                                boolean overwriteExisting) throws IOException {
+        String bgEntry = prefsJson == null ? "" : prefsJson.optString("readerBgEntry", "");
+        File src = bgEntry.isEmpty() ? null : new File(tmpDir, bgEntry);
+        if (src != null && src.isFile()) {
+            String tmpCanonical = tmpDir.getCanonicalPath();
+            if (!src.getCanonicalPath().startsWith(tmpCanonical + File.separator)) {
+                throw new IOException("非法备份路径: " + bgEntry);
+            }
+            File bgDir = ReaderBackgroundController.getBgDir(ctx);
+            if (!bgDir.exists() && !bgDir.mkdirs()) {
+                throw new IOException("无法创建背景目录");
+            }
+            File dest = new File(bgDir, "reader_bg_restored_" + System.currentTimeMillis() + ".jpg");
+            copyFile(src, dest);
+            AppPrefs.setReaderBackgroundPath(ctx, dest.getAbsolutePath());
+            ReaderBackgroundController.deleteBgFiles(ctx, dest.getAbsolutePath());
+        } else if (overwriteExisting) {
+            ReaderBackgroundController.clearCustomBackground(ctx);
         }
     }
 

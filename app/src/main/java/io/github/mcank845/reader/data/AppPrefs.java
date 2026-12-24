@@ -20,6 +20,8 @@ public final class AppPrefs {
     public static final String KEY_LINE_SPACING = "line_spacing";
     public static final String KEY_FONT_FAMILY = "font_family"; // sans | serif | mono
     public static final String KEY_READER_THEME = "reader_theme"; // paper | white | green | night
+    public static final String KEY_READER_BG_PATH = "reader_bg_path";
+    public static final String KEY_READER_BG_DIM = "reader_bg_dim";
     public static final String KEY_TOMATO_PASSWORD = "tomato_password";
     public static final String KEY_TOMATO_DATA_DIR = "tomato_data_dir";
     public static final String KEY_TTS_BASE_URL = "tts_base_url";
@@ -36,6 +38,11 @@ public final class AppPrefs {
     public static final String READER_WHITE = "white";
     public static final String READER_GREEN = "green";
     public static final String READER_NIGHT = "night";
+
+    /** Custom reader background mask darkness range (0%..85%). */
+    public static final float READER_BG_DIM_MIN = 0f;
+    public static final float READER_BG_DIM_MAX = 0.85f;
+    public static final float READER_BG_DIM_DEFAULT = 0.35f;
 
     private AppPrefs() {
     }
@@ -143,6 +150,33 @@ public final class AppPrefs {
             return ContextCompat.getColor(ctx, R.color.reader_fg_night);
         }
         return ContextCompat.getColor(ctx, R.color.reader_fg_paper);
+    }
+
+    /** Absolute path of the user-imported reader background inside filesDir/reader_bg, or "". */
+    public static String getReaderBackgroundPath(Context ctx) {
+        String path = prefs(ctx).getString(KEY_READER_BG_PATH, "");
+        return path == null ? "" : path.trim();
+    }
+
+    public static void setReaderBackgroundPath(Context ctx, String path) {
+        prefs(ctx).edit().putString(KEY_READER_BG_PATH, path == null ? "" : path.trim()).apply();
+    }
+
+    /** Mask darkness over the custom background, clamped to 0..0.85 (0%..85%). */
+    public static float getReaderBackgroundDim(Context ctx) {
+        float v = prefs(ctx).getFloat(KEY_READER_BG_DIM, READER_BG_DIM_DEFAULT);
+        if (Float.isNaN(v)) return READER_BG_DIM_DEFAULT;
+        return Math.max(READER_BG_DIM_MIN, Math.min(READER_BG_DIM_MAX, v));
+    }
+
+    public static void setReaderBackgroundDim(Context ctx, float dim) {
+        float clamped = Math.max(READER_BG_DIM_MIN, Math.min(READER_BG_DIM_MAX, dim));
+        prefs(ctx).edit().putFloat(KEY_READER_BG_DIM, clamped).apply();
+    }
+
+    public static boolean hasCustomReaderBackground(Context ctx) {
+        String path = getReaderBackgroundPath(ctx);
+        return !path.isEmpty() && new File(path).isFile();
     }
 
     public static String getTomatoPassword(Context ctx) {

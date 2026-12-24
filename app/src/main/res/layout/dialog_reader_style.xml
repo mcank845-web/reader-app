@@ -1,115 +1,245 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:padding="20dp">
+    android:fillViewport="true"
+    android:overScrollMode="never"
+    android:scrollbars="none">
 
-    <TextView
-        android:id="@+id/tv_style_size"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="字号：18 sp"
-        android:textSize="14sp" />
-
-    <SeekBar
-        android:id="@+id/sb_style_size"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:max="20" />
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="4dp">
 
-    <TextView
-        android:id="@+id/tv_style_spacing"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:text="行距：1.5x"
-        android:textSize="14sp" />
-
-    <SeekBar
-        android:id="@+id/sb_style_spacing"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:max="13" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:text="字体"
-        android:textSize="14sp" />
-
-    <RadioGroup
-        android:id="@+id/rg_font"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:orientation="horizontal">
-
-        <RadioButton
-            android:id="@+id/rb_font_sans"
-            android:layout_width="0dp"
+        <TextView
+            android:id="@+id/tv_style_size"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="无衬线" />
+            android:text="字号：18 sp"
+            android:textColor="@color/archive_text_primary"
+            android:textSize="14sp" />
 
-        <RadioButton
-            android:id="@+id/rb_font_serif"
-            android:layout_width="0dp"
+        <SeekBar
+            android:id="@+id/sb_style_size"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="衬线" />
+            android:layout_marginTop="4dp"
+            android:max="20"
+            android:progressBackgroundTint="#3A3A42"
+            android:progressTint="@color/archive_accent"
+            android:thumbTint="@color/archive_accent" />
 
-        <RadioButton
-            android:id="@+id/rb_font_mono"
-            android:layout_width="0dp"
+        <TextView
+            android:id="@+id/tv_style_spacing"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="等宽" />
-    </RadioGroup>
+            android:layout_marginTop="12dp"
+            android:text="行距：1.5x"
+            android:textColor="@color/archive_text_primary"
+            android:textSize="14sp" />
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:text="背景 / 夜间"
-        android:textSize="14sp" />
-
-    <RadioGroup
-        android:id="@+id/rg_bg"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:orientation="horizontal">
-
-        <RadioButton
-            android:id="@+id/rb_bg_paper"
-            android:layout_width="0dp"
+        <SeekBar
+            android:id="@+id/sb_style_spacing"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="米黄" />
+            android:layout_marginTop="4dp"
+            android:max="13"
+            android:progressBackgroundTint="#3A3A42"
+            android:progressTint="@color/archive_accent"
+            android:thumbTint="@color/archive_accent" />
 
-        <RadioButton
-            android:id="@+id/rb_bg_white"
-            android:layout_width="0dp"
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="白" />
+            android:layout_marginTop="12dp"
+            android:text="字体"
+            android:textColor="@color/archive_text_primary"
+            android:textSize="14sp" />
 
-        <RadioButton
-            android:id="@+id/rb_bg_green"
-            android:layout_width="0dp"
+        <RadioGroup
+            android:id="@+id/rg_font"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="绿" />
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
 
-        <RadioButton
-            android:id="@+id/rb_bg_night"
-            android:layout_width="0dp"
+            <RadioButton
+                android:id="@+id/rb_font_sans"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:buttonTint="@color/selector_archive_radio"
+                android:text="无衬线"
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rb_font_serif"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:buttonTint="@color/selector_archive_radio"
+                android:text="衬线"
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rb_font_mono"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:buttonTint="@color/selector_archive_radio"
+                android:text="等宽"
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="夜间" />
-    </RadioGroup>
-</LinearLayout>
+            android:layout_marginTop="12dp"
+            android:text="背景 / 夜间"
+            android:textColor="@color/archive_text_primary"
+            android:textSize="14sp" />
+
+        <RadioGroup
+            android:id="@+id/rg_bg"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@+id/rb_bg_paper"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:buttonTint="@color/selector_archive_radio"
+                android:text="米黄"
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rb_bg_white"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:buttonTint="@color/selector_archive_radio"
+                android:text="白"
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rb_bg_green"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:buttonTint="@color/selector_archive_radio"
+                android:text="绿"
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rb_bg_night"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:buttonTint="@color/selector_archive_radio"
+                android:text="夜间"
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp" />
+        </RadioGroup>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="16dp"
+            android:layout_marginBottom="14dp"
+            android:background="@color/archive_divider" />
+
+        <!-- 1.9.0 Custom reading background (local user image only, no bundled gallery) -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="自定义背景图"
+            android:textColor="@color/archive_accent"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_custom_bg_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="当前背景：默认（跟随主题底色）"
+            android:textColor="@color/archive_text_secondary"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btn_pick_bg_image"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_reader_btn_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="选择背景图片"
+                android:textColor="@color/archive_accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_reset_bg_image"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_reader_btn_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="恢复默认背景"
+                android:textColor="@color/archive_text_secondary"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tv_style_bg_dim"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="背景遮罩：35%"
+            android:textColor="@color/archive_text_primary"
+            android:textSize="14sp" />
+
+        <SeekBar
+            android:id="@+id/sb_style_bg_dim"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:max="85"
+            android:progressBackgroundTint="#3A3A42"
+            android:progressTint="@color/archive_accent"
+            android:thumbTint="@color/archive_accent" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:lineSpacingExtra="2dp"
+            android:text="遮罩跟随阅读主题：夜间为暗色遮罩，米黄/白/绿为同色纸感遮罩；调高遮罩可让文字在深浅图片上都清晰可读。"
+            android:textColor="@color/archive_text_muted"
+            android:textSize="11sp" />
+    </LinearLayout>
+</ScrollView>
