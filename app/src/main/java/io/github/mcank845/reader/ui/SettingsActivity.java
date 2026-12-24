@@ -36,7 +36,8 @@ public class SettingsActivity extends AppCompatActivity {
                         io.github.mcank845.reader.util.BackupHelper.BackupSummary s =
                                 io.github.mcank845.reader.util.BackupHelper.exportBackup(getApplicationContext(), uri);
                         runOnUiThread(() -> Toast.makeText(this,
-                                "备份完成：" + s.bookCount + " 本书，" + s.folderCount + " 个文件夹",
+                                "备份完成：" + s.bookCount + " 本书，" + s.folderCount + " 个文件夹，"
+                                        + s.sessionCount + " 条阅读记录",
                                 Toast.LENGTH_LONG).show());
                     } catch (Exception e) {
                         runOnUiThread(() -> Toast.makeText(this,
@@ -65,7 +66,8 @@ public class SettingsActivity extends AppCompatActivity {
                 io.github.mcank845.reader.util.BackupHelper.RestoreSummary s =
                         io.github.mcank845.reader.util.BackupHelper.restoreBackup(getApplicationContext(), uri, overwrite);
                 runOnUiThread(() -> Toast.makeText(this,
-                        "恢复完成：新增 " + s.restoredBooks + " 本，跳过重复 " + s.skippedDuplicates + " 本",
+                        "恢复完成：新增 " + s.restoredBooks + " 本，跳过重复 " + s.skippedDuplicates
+                                + " 本，恢复 " + s.restoredSessions + " 条阅读记录",
                         Toast.LENGTH_LONG).show());
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this,
@@ -87,6 +89,10 @@ public class SettingsActivity extends AppCompatActivity {
         View root = findViewById(R.id.root);
         View scroll = findViewById(R.id.scroll_view);
         SystemBarsHelper.applyStandardInsets(root, toolbar, scroll);
+
+        // Reading statistics entry (1.8.0)
+        findViewById(R.id.btn_open_stats).setOnClickListener(v ->
+                startActivity(new Intent(this, ReadingStatsActivity.class)));
 
         // App theme
         RadioGroup rgTheme = findViewById(R.id.rg_theme);

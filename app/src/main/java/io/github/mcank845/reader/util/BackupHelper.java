@@ -17,11 +17,15 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -33,21 +37,25 @@ import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
 import io.github.mcank845.reader.data.CoverHistoryRecord;
 import io.github.mcank845.reader.data.FolderRecord;
+import io.github.mcank845.reader.data.ReadingSessionRecord;
 
 /**
- * Versioned ZIP backup and restore for bookshelf, folders, reading progress, covers, and reader preferences.
+ * Versioned ZIP backup and restore for bookshelf, folders, reading progress, covers,
+ * notes, bookmarks, reading_sessions (schema v2) and reader preferences.
  */
 public final class BackupHelper {
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     private static final String MANIFEST_ENTRY = "backup_manifest.json";
 
     public static final class BackupSummary {
         public final int bookCount;
         public final int folderCount;
+        public final int sessionCount;
 
-        public BackupSummary(int bookCount, int folderCount) {
+        public BackupSummary(int bookCount, int folderCount, int sessionCount) {
             this.bookCount = bookCount;
             this.folderCount = folderCount;
+            this.sessionCount = sessionCount;
         }
     }
 
@@ -55,11 +63,13 @@ public final class BackupHelper {
         public final int restoredBooks;
         public final int skippedDuplicates;
         public final int restoredFolders;
+        public final int restoredSessions;
 
-        public RestoreSummary(int restoredBooks, int skippedDuplicates, int restoredFolders) {
+        public RestoreSummary(int restoredBooks, int skippedDuplicates, int restoredFolders, int restoredSessions) {
             this.restoredBooks = restoredBooks;
             this.skippedDuplicates = skippedDuplicates;
             this.restoredFolders = restoredFolders;
+            this.restoredSessions = restoredSessions;
         }
     }
 
@@ -192,11 +202,29 @@ public final class BackupHelper {
             }
             root.put("books", booksArr);
 
+            // Real reading sessions (DB v4 / backup schema v2). Orphan sessions whose book is no
+            // longer in the library are exported too and keep their old book id.
+            List<ReadingSessionRecord> sessions = db.listReadingSessions();
+            JSONArray sessionsArr = new JSONArray();
+            for (ReadingSessionRecord s : sessions) {
+                JSONObject sj = new JSONObject();
+                sj.put("bookId", s.bookId);
+                sj.put("startAt", s.startAt);
+                sj.put("endAt", s.endAt);
+                sj.put("durationMs", s.durationMs);
+                sj.put("pagesRead", s.pagesRead);
+                sj.put("charsRead", s.charsRead);
+                sj.put("hourOfDay", s.hourOfDay);
+                sj.put("dateKey", s.dateKey);
+                sessionsArr.put(sj);
+            }
+            root.put("readingSessions", sessionsArr);
+
             zos.putNextEntry(new ZipEntry(MANIFEST_ENTRY));
             zos.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
             zos.closeEntry();
             zos.finish();
-            return new BackupSummary(books.size(), folders.size());
+            return new BackupSummary(books.size(), folders.size(), sessions.size());
         }
     }
 
@@ -278,6 +306,7 @@ public final class BackupHelper {
 
             int restoredBooks = 0;
             int skippedDuplicates = 0;
+            Map<Long, Long> bookIdMap = new HashMap<>();
             JSONArray booksArr = root.optJSONArray("books");
             if (booksArr != null) {
                 File bookCacheRoot = new File(ctx.getFilesDir(), "book_cache");
@@ -287,10 +316,15 @@ public final class BackupHelper {
 
                 for (int i = 0; i < booksArr.length(); i++) {
                     JSONObject bj = booksArr.getJSONObject(i);
+                    long oldBookId = bj.optLong("id", -1L);
                     String sha256 = bj.optString("sha256", "");
-                    if (!overwriteExisting && !sha256.isEmpty() && db.findBySha256(sha256) != null) {
-                        skippedDuplicates++;
-                        continue;
+                    if (!overwriteExisting && !sha256.isEmpty()) {
+                        BookRecord dup = db.findBySha256(sha256);
+                        if (dup != null) {
+                            if (oldBookId >= 0L) bookIdMap.put(oldBookId, dup.id);
+                            skippedDuplicates++;
+                            continue;
+                        }
                     }
                     String zipBookEntry = bj.optString("zipBookEntry", "");
                     File srcBook = zipBookEntry.isEmpty() ? null : new File(tmpDir, zipBookEntry);
@@ -335,6 +369,7 @@ public final class BackupHelper {
                             newFolderId
                     );
                     long newBookId = db.insertBook(rec);
+                    if (oldBookId >= 0L) bookIdMap.put(oldBookId, newBookId);
                     JSONArray histArr = bj.optJSONArray("coverHistory");
                     if (histArr != null) {
                         for (int hi = 0; hi < histArr.length(); hi++) {
@@ -370,10 +405,63 @@ public final class BackupHelper {
                     restoredBooks++;
                 }
             }
-            return new RestoreSummary(restoredBooks, skippedDuplicates, restoredFolders);
+
+            // Restore reading_sessions (backup schema v2+; older backups simply have no such array).
+            int restoredSessions = 0;
+            JSONArray sessionsArr = root.optJSONArray("readingSessions");
+            if (sessionsArr != null) {
+                Set<String> existingKeys = new HashSet<>();
+                if (!overwriteExisting) {
+                    for (ReadingSessionRecord s : db.listReadingSessions()) {
+                        existingKeys.add(sessionDedupKey(s.bookId, s.startAt, s.endAt, s.durationMs,
+                                s.pagesRead, s.charsRead));
+                    }
+                }
+                ZoneId zone = ZoneId.systemDefault();
+                for (int i = 0; i < sessionsArr.length(); i++) {
+                    JSONObject sj = sessionsArr.getJSONObject(i);
+                    long durationMs = sj.optLong("durationMs", 0L);
+                    if (durationMs <= 0L) continue;
+                    long startAt = sj.optLong("startAt", 0L);
+                    long endAt = sj.optLong("endAt", startAt + durationMs);
+                    if (endAt <= startAt) endAt = startAt + durationMs;
+                    int pagesRead = Math.max(0, sj.optInt("pagesRead", 0));
+                    int charsRead = Math.max(0, sj.optInt("charsRead", 0));
+
+                    long oldBookId = sj.optLong("bookId", -1L);
+                    Long mapped = bookIdMap.get(oldBookId);
+                    // Unmapped sessions belong to books no longer in the library: book_id 0 groups
+                    // them under "已移除的书籍" without colliding with new AUTOINCREMENT ids.
+                    long targetBookId = mapped != null ? mapped : 0L;
+
+                    if (!overwriteExisting) {
+                        String key = sessionDedupKey(targetBookId, startAt, endAt, durationMs,
+                                pagesRead, charsRead);
+                        if (!existingKeys.add(key)) continue;
+                    }
+
+                    int hour = sj.optInt("hourOfDay", -1);
+                    if (hour < 0 || hour > 23) {
+                        hour = Instant.ofEpochMilli(startAt).atZone(zone).getHour();
+                    }
+                    String dateKey = sj.optString("dateKey", "");
+                    if (dateKey == null || dateKey.isEmpty()) {
+                        dateKey = Instant.ofEpochMilli(startAt).atZone(zone).toLocalDate().toString();
+                    }
+                    db.insertReadingSession(targetBookId, startAt, endAt, durationMs,
+                            pagesRead, charsRead, hour, dateKey);
+                    restoredSessions++;
+                }
+            }
+            return new RestoreSummary(restoredBooks, skippedDuplicates, restoredFolders, restoredSessions);
         } finally {
             deleteRecursive(tmpDir);
         }
+    }
+
+    private static String sessionDedupKey(long bookId, long startAt, long endAt, long durationMs,
+                                          int pagesRead, int charsRead) {
+        return bookId + "|" + startAt + "|" + endAt + "|" + durationMs + "|" + pagesRead + "|" + charsRead;
     }
 
     private static String copyOptionalAsset(File tmpDir, String entry, File destDir, String prefix) throws IOException {

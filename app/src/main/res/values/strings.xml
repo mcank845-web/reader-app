@@ -5,6 +5,8 @@
     <string name="title_download">下载</string>
     <string name="title_settings">设置</string>
     <string name="title_about">关于</string>
+    <string name="title_reading_stats">阅读统计</string>
+    <string name="reading_stats_entry_desc">累计时长、节律、书籍贡献与里程碑</string>
 
     <string name="empty_bookshelf_title">书架还是空的</string>
     <string name="empty_bookshelf_desc">点击上方「导入」选择本地 TXT / EPUB / PDF 书籍，\n或点击「下载」启动 Tomato 下载器。</string>

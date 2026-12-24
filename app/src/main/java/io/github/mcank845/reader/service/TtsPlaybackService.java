@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.data.AppPrefs;
+import io.github.mcank845.reader.data.ReadingStatsTracker;
 import io.github.mcank845.reader.util.TtsHttpClient;
 import io.github.mcank845.reader.util.TtsSplitter;
 
@@ -546,6 +547,7 @@ public class TtsPlaybackService extends Service {
         active = false;
         playing = false;
         loading = false;
+        ReadingStatsTracker.getInstance().onTtsState(getApplicationContext(), bookId, false);
         timerMode = TIMER_OFF;
         timerEndEpochMs = 0L;
         sessionGeneration.incrementAndGet();
@@ -626,6 +628,8 @@ public class TtsPlaybackService extends Service {
         TtsState state = new TtsState(active, playing, loading, bookId, chapterIndex,
                 currentSegIndex, s, e, speed, timerMode, timerEndEpochMs, lastError);
         lastState = state;
+        // Real reading-stats hook (1.8.0): count TTS playback time when it is actually playing.
+        ReadingStatsTracker.getInstance().onTtsState(getApplicationContext(), bookId, active && playing);
         Listener l = activeListener;
         if (l != null) {
             l.onTtsStateChanged(state);
@@ -690,6 +694,7 @@ public class TtsPlaybackService extends Service {
     public void onDestroy() {
         super.onDestroy();
         instance = null;
+        ReadingStatsTracker.getInstance().onTtsState(getApplicationContext(), bookId, false);
         mainHandler.removeCallbacks(timerCheckRunnable);
         stopMediaPlayerOnly();
         abandonAudioFocus();

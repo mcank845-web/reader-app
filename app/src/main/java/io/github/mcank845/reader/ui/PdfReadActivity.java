@@ -30,6 +30,7 @@ import io.github.mcank845.pdfkit.PdfKitException;
 import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
+import io.github.mcank845.reader.data.ReadingStatsTracker;
 import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
 import io.github.mcank845.reader.util.SwipeTapHelper;
@@ -136,9 +137,16 @@ public class PdfReadActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        ReadingStatsTracker.getInstance().onReaderResumed(this, bookRecord != null ? bookRecord.id : -1L);
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         saveProgress();
+        ReadingStatsTracker.getInstance().onReaderPaused(this, bookRecord != null ? bookRecord.id : -1L);
     }
 
     @Override
@@ -203,6 +211,10 @@ public class PdfReadActivity extends AppCompatActivity {
     }
 
     private void renderPage(int pageIndex) {
+        renderPage(pageIndex, false);
+    }
+
+    private void renderPage(int pageIndex, boolean countPageTurn) {
         if (pdfBook == null || pageCount == 0) return;
         int w = Math.max(240, pdfCanvas.getWidth() - 16);
         int h = Math.max(320, pdfCanvas.getHeight() - 16);
@@ -234,6 +246,10 @@ public class PdfReadActivity extends AppCompatActivity {
                     tvPageSize.setText(size.width + "×" + size.height + " pt");
                     tvPageIndicator.setText("第 " + (safeIdx + 1) + " / " + pageCount + " 页");
                     saveProgress();
+                    if (countPageTurn && bookRecord != null) {
+                        // PDF pages are bitmaps, so only the page turn itself is counted (chars stay 0).
+                        ReadingStatsTracker.getInstance().onPageTurn(bookRecord.id);
+                    }
                 });
             } catch (PdfKitException e) {
                 runOnUiThread(() -> {
@@ -270,7 +286,7 @@ public class PdfReadActivity extends AppCompatActivity {
     private void turnNextPage() {
         if (pageCount == 0) return;
         if (currentPage + 1 < pageCount) {
-            renderPage(currentPage + 1);
+            renderPage(currentPage + 1, true);
         } else {
             Toast.makeText(this, "已经是最后一页", Toast.LENGTH_SHORT).show();
         }
@@ -279,7 +295,7 @@ public class PdfReadActivity extends AppCompatActivity {
     private void turnPrevPage() {
         if (pageCount == 0) return;
         if (currentPage > 0) {
-            renderPage(currentPage - 1);
+            renderPage(currentPage - 1, true);
         } else {
             Toast.makeText(this, "已经是第一页", Toast.LENGTH_SHORT).show();
         }
@@ -300,7 +316,7 @@ public class PdfReadActivity extends AppCompatActivity {
                         int p = Integer.parseInt(s) - 1;
                         if (p >= 0 && p < pageCount) {
                             if (overlaysVisible) toggleOverlays();
-                            renderPage(p);
+                            renderPage(p, true);
                         } else {
                             Toast.makeText(this, "页码范围：1-" + pageCount, Toast.LENGTH_SHORT).show();
                         }

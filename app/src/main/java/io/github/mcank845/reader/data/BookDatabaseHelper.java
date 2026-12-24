@@ -13,10 +13,12 @@ import java.util.List;
 /**
  * Private SQLite library index stored in app-internal database directory.
  * v2 adds bookshelf folders and per-book custom cover history with safe ALTER migration.
+ * v3 adds notes and bookmarks.
+ * v4 adds real reading_sessions for reading statistics (1.8.0).
  */
 public final class BookDatabaseHelper extends SQLiteOpenHelper {
     private static final String DB_NAME = "reader_library.db";
-    private static final int DB_VERSION = 3;
+    private static final int DB_VERSION = 4;
 
     private static final String TABLE_BOOKS = "books";
     private static final String COL_ID = "id";
@@ -47,6 +49,7 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
 
     private static final String TABLE_NOTES = "book_notes";
     private static final String TABLE_BOOKMARKS = "book_bookmarks";
+    private static final String TABLE_READING_SESSIONS = "reading_sessions";
 
     public static final String SORT_RECENT = "recent";
     public static final String SORT_TITLE = "title";
@@ -90,6 +93,7 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
                 + ")");
         createV2Tables(db);
         createV3Tables(db);
+        createV4Tables(db);
     }
 
     @Override
@@ -110,6 +114,27 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         if (oldVersion < 3) {
             createV3Tables(db);
         }
+        if (oldVersion < 4) {
+            createV4Tables(db);
+        }
+    }
+
+    private static void createV4Tables(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS " + TABLE_READING_SESSIONS + " ("
+                + COL_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, "
+                + "book_id INTEGER NOT NULL, "
+                + "start_at INTEGER NOT NULL DEFAULT 0, "
+                + "end_at INTEGER NOT NULL DEFAULT 0, "
+                + "duration_ms INTEGER NOT NULL DEFAULT 0, "
+                + "pages_read INTEGER NOT NULL DEFAULT 0, "
+                + "chars_read INTEGER NOT NULL DEFAULT 0, "
+                + "hour_of_day INTEGER NOT NULL DEFAULT 0, "
+                + "date_key TEXT NOT NULL DEFAULT ''"
+                + ")");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_reading_sessions_book ON "
+                + TABLE_READING_SESSIONS + "(book_id)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_reading_sessions_date ON "
+                + TABLE_READING_SESSIONS + "(date_key)");
     }
 
     private static void createV3Tables(SQLiteDatabase db) {
@@ -378,6 +403,7 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
             db.delete(TABLE_COVERS, null, null);
             db.delete(TABLE_NOTES, null, null);
             db.delete(TABLE_BOOKMARKS, null, null);
+            db.delete(TABLE_READING_SESSIONS, null, null);
             db.delete(TABLE_BOOKS, null, null);
             db.delete(TABLE_FOLDERS, null, null);
             db.setTransactionSuccessful();
@@ -570,6 +596,45 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
             }
         }
         return result;
+    }
+
+    // ---- Reading sessions (1.8.0) ----
+
+    public synchronized long insertReadingSession(long bookId, long startAt, long endAt, long durationMs,
+                                                  int pagesRead, int charsRead, int hourOfDay, String dateKey) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("book_id", bookId);
+        cv.put("start_at", Math.max(0L, startAt));
+        cv.put("end_at", Math.max(0L, endAt));
+        cv.put("duration_ms", Math.max(0L, durationMs));
+        cv.put("pages_read", Math.max(0, pagesRead));
+        cv.put("chars_read", Math.max(0, charsRead));
+        cv.put("hour_of_day", Math.max(0, Math.min(23, hourOfDay)));
+        cv.put("date_key", dateKey == null ? "" : dateKey);
+        return db.insert(TABLE_READING_SESSIONS, null, cv);
+    }
+
+    public synchronized List<ReadingSessionRecord> listReadingSessions() {
+        List<ReadingSessionRecord> out = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT id, book_id, start_at, end_at, duration_ms, pages_read, chars_read, hour_of_day, date_key "
+                        + "FROM " + TABLE_READING_SESSIONS + " ORDER BY start_at ASC, id ASC", null)) {
+            while (c.moveToNext()) {
+                out.add(new ReadingSessionRecord(
+                        c.getLong(0),
+                        c.getLong(1),
+                        c.getLong(2),
+                        c.getLong(3),
+                        c.getLong(4),
+                        c.getInt(5),
+                        c.getInt(6),
+                        c.getInt(7),
+                        c.getString(8)));
+            }
+        }
+        return out;
     }
 
     private static BookRecord fromCursor(Cursor c) {

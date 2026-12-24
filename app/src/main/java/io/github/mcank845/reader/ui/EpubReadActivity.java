@@ -35,6 +35,7 @@ import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.data.AppPrefs;
 import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
+import io.github.mcank845.reader.data.ReadingStatsTracker;
 import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
 import io.github.mcank845.reader.util.EpubChapterRenderer;
@@ -187,6 +188,7 @@ public class EpubReadActivity extends AppCompatActivity {
                 currentPage = pageIndex;
                 renderCurrentPage();
                 saveProgress();
+                trackPageTurn();
             }
             @Override public void renderPageForTts() { renderCurrentPage(); }
             @Override public void startTtsFromCurrentPage() {
@@ -232,15 +234,22 @@ public class EpubReadActivity extends AppCompatActivity {
         tvContent.post(() -> {
             if (epubBook != null) {
                 // Re-render so inline images rescale to the new content width.
-                loadChapter(currentChapter, savedOffset, null);
+                loadChapter(currentChapter, savedOffset, null, false);
             }
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ReadingStatsTracker.getInstance().onReaderResumed(this, bookRecord != null ? bookRecord.id : -1L);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         saveProgress();
+        ReadingStatsTracker.getInstance().onReaderPaused(this, bookRecord != null ? bookRecord.id : -1L);
     }
 
     @Override
@@ -317,7 +326,7 @@ public class EpubReadActivity extends AppCompatActivity {
                         Toast.makeText(this, "该 EPUB 没有可读章节", Toast.LENGTH_LONG).show();
                         return;
                     }
-                    loadChapter(startCh, pendingOffset, pendingAnchor);
+                    loadChapter(startCh, pendingOffset, pendingAnchor, false);
                 });
             } catch (EpubKitException e) {
                 runOnUiThread(() -> {
@@ -338,6 +347,10 @@ public class EpubReadActivity extends AppCompatActivity {
     }
 
     private void loadChapter(int chapterIndex, int targetOffset, String targetAnchor) {
+        loadChapter(chapterIndex, targetOffset, targetAnchor, true);
+    }
+
+    private void loadChapter(int chapterIndex, int targetOffset, String targetAnchor, boolean countPageTurn) {
         if (epubBook == null || chapterCount == 0) return;
         if (chapterIndex < 0) {
             Toast.makeText(this, "已经是第一章", Toast.LENGTH_SHORT).show();
@@ -350,7 +363,7 @@ public class EpubReadActivity extends AppCompatActivity {
         int w = tvContent.getWidth();
         int h = tvContent.getHeight();
         if (w <= 0 || h <= 0) {
-            tvContent.post(() -> loadChapter(chapterIndex, targetOffset, targetAnchor));
+            tvContent.post(() -> loadChapter(chapterIndex, targetOffset, targetAnchor, countPageTurn));
             return;
         }
 
@@ -398,6 +411,9 @@ public class EpubReadActivity extends AppCompatActivity {
                     tvHeader.setText(ref.getTitle());
                     renderCurrentPage();
                     saveProgress();
+                    if (countPageTurn) {
+                        trackPageTurn();
+                    }
                     if (pendingTtsFeedChapter == chapterIndex && bookRecord != null) {
                         pendingTtsFeedChapter = -1;
                         io.github.mcank845.reader.service.TtsPlaybackService.feedNextChapter(
@@ -422,11 +438,15 @@ public class EpubReadActivity extends AppCompatActivity {
     }
 
     private void paginateRendered(int targetOffset, String targetAnchor) {
+        paginateRendered(targetOffset, targetAnchor, false);
+    }
+
+    private void paginateRendered(int targetOffset, String targetAnchor, boolean countPageTurn) {
         if (epubBook == null || rendered == null) return;
         int w = tvContent.getWidth();
         int h = tvContent.getHeight();
         if (w <= 0 || h <= 0) {
-            tvContent.post(() -> paginateRendered(targetOffset, targetAnchor));
+            tvContent.post(() -> paginateRendered(targetOffset, targetAnchor, countPageTurn));
             return;
         }
         final EpubBook book = epubBook;
@@ -449,9 +469,13 @@ public class EpubReadActivity extends AppCompatActivity {
                 int targetPage = findPageForOffset(computedPages, resolved);
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
+                    int oldPage = currentPage;
                     pages = computedPages;
                     currentPage = targetPage;
                     renderCurrentPage();
+                    if (countPageTurn && targetPage != oldPage) {
+                        trackPageTurn();
+                    }
                 });
             } catch (Throwable t) {
                 runOnUiThread(() -> Toast.makeText(this, "重新分页失败", Toast.LENGTH_SHORT).show());
@@ -520,6 +544,7 @@ public class EpubReadActivity extends AppCompatActivity {
             currentPage++;
             renderCurrentPage();
             saveProgress();
+            trackPageTurn();
         } else {
             loadChapter(currentChapter + 1, 0, null);
         }
@@ -531,10 +556,22 @@ public class EpubReadActivity extends AppCompatActivity {
             currentPage--;
             renderCurrentPage();
             saveProgress();
+            trackPageTurn();
         } else if (currentChapter > 0) {
             loadChapter(currentChapter - 1, -1, null);
         } else {
             Toast.makeText(this, "已经是第一页", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Records a real page turn (+ the characters on the page landed on) for reading stats. */
+    private void trackPageTurn() {
+        if (bookRecord == null) return;
+        ReadingStatsTracker tracker = ReadingStatsTracker.getInstance();
+        tracker.onPageTurn(bookRecord.id);
+        if (!pages.isEmpty() && currentPage >= 0 && currentPage < pages.size()) {
+            Page p = pages.get(currentPage);
+            tracker.onCharsRead(bookRecord.id, Math.max(0, p.getEnd() - p.getStart()));
         }
     }
 
@@ -626,7 +663,7 @@ public class EpubReadActivity extends AppCompatActivity {
                 return;
             }
             if (entry.chapterIndex == currentChapter && rendered != null) {
-                paginateRendered(0, entry.anchor);
+                paginateRendered(0, entry.anchor, true);
             } else {
                 loadChapter(entry.chapterIndex, 0, entry.anchor);
             }

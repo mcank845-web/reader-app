@@ -27,6 +27,7 @@ import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.data.AppPrefs;
 import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
+import io.github.mcank845.reader.data.ReadingStatsTracker;
 import io.github.mcank845.reader.util.BookRouter;
 import io.github.mcank845.reader.util.SwipeTapHelper;
 import io.github.mcank845.reader.util.SystemBarsHelper;
@@ -159,6 +160,7 @@ public class TxtReadActivity extends AppCompatActivity {
                 currentPage = pageIndex;
                 renderCurrentPage();
                 saveProgress();
+                trackPageTurn();
             }
             @Override public void renderPageForTts() { renderCurrentPage(); }
             @Override public void startTtsFromCurrentPage() {
@@ -209,9 +211,16 @@ public class TxtReadActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        ReadingStatsTracker.getInstance().onReaderResumed(this, book != null ? book.id : -1L);
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         saveProgress();
+        ReadingStatsTracker.getInstance().onReaderPaused(this, book != null ? book.id : -1L);
     }
 
     @Override
@@ -291,7 +300,7 @@ public class TxtReadActivity extends AppCompatActivity {
                     progressBar.setVisibility(View.GONE);
                     currentChapter = chapterIdx;
                     currentChapterText = text;
-                    repaginateCurrent(gotoEnd ? Integer.MAX_VALUE : offset);
+                    repaginateCurrent(gotoEnd ? Integer.MAX_VALUE : offset, true);
                     saveProgress();
                     if (pendingTtsFeedChapter == chapterIdx && book != null && index != null) {
                         pendingTtsFeedChapter = -1;
@@ -312,10 +321,14 @@ public class TxtReadActivity extends AppCompatActivity {
     }
 
     private void repaginateCurrent(int targetOffset) {
+        repaginateCurrent(targetOffset, false);
+    }
+
+    private void repaginateCurrent(int targetOffset, boolean countPageTurn) {
         int w = tvContent.getWidth();
         int h = tvContent.getHeight();
         if (w <= 0 || h <= 0) {
-            tvContent.post(() -> repaginateCurrent(targetOffset));
+            tvContent.post(() -> repaginateCurrent(targetOffset, countPageTurn));
             return;
         }
         TextPaint paint = new TextPaint(tvContent.getPaint());
@@ -329,6 +342,9 @@ public class TxtReadActivity extends AppCompatActivity {
                 pages = computed;
                 currentPage = targetPage;
                 renderCurrentPage();
+                if (countPageTurn) {
+                    trackPageTurn();
+                }
             });
         });
     }
@@ -399,6 +415,7 @@ public class TxtReadActivity extends AppCompatActivity {
             currentPage++;
             renderCurrentPage();
             saveProgress();
+            trackPageTurn();
         } else {
             jumpChapter(currentChapter + 1, 0);
         }
@@ -410,10 +427,22 @@ public class TxtReadActivity extends AppCompatActivity {
             currentPage--;
             renderCurrentPage();
             saveProgress();
+            trackPageTurn();
         } else if (currentChapter > 0) {
             jumpChapter(currentChapter - 1, -1);
         } else {
             Toast.makeText(this, "已经是第一页", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Records a real page turn (+ the characters on the page landed on) for reading stats. */
+    private void trackPageTurn() {
+        if (book == null) return;
+        ReadingStatsTracker tracker = ReadingStatsTracker.getInstance();
+        tracker.onPageTurn(book.id);
+        if (!pages.isEmpty() && currentPage >= 0 && currentPage < pages.size()) {
+            TextPaginator.PageSpan span = pages.get(currentPage);
+            tracker.onCharsRead(book.id, Math.max(0, span.end - span.start));
         }
     }
 
@@ -442,7 +471,7 @@ public class TxtReadActivity extends AppCompatActivity {
             @Override public CharSequence getCurrentPageText() { return tvContent.getText(); }
             @Override public void jumpToPosition(int chapterIndex, int offset) {
                 if (chapterIndex == currentChapter) {
-                    repaginateCurrent(offset);
+                    repaginateCurrent(offset, true);
                     saveProgress();
                 } else {
                     jumpChapter(chapterIndex, offset);
@@ -474,7 +503,7 @@ public class TxtReadActivity extends AppCompatActivity {
             searchHighlightChapter = hit.chapterIndex;
             searchHighlightOffset = hit.offsetInChapter;
             if (hit.chapterIndex == currentChapter) {
-                repaginateCurrent(hit.offsetInChapter);
+                repaginateCurrent(hit.offsetInChapter, true);
                 saveProgress();
             } else {
                 jumpChapter(hit.chapterIndex, hit.offsetInChapter);
