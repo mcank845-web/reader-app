@@ -326,6 +326,33 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         return db.insert(TABLE_FOLDERS, null, cv);
     }
 
+    public synchronized FolderRecord findFolderByName(String name) {
+        if (name == null || name.trim().isEmpty()) return null;
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT " + COL_ID + "," + COL_FOLDER_NAME + "," + COL_FOLDER_CREATED_AT
+                        + " FROM " + TABLE_FOLDERS + " WHERE TRIM(" + COL_FOLDER_NAME + ") = ? COLLATE NOCASE LIMIT 1",
+                new String[]{name.trim()})) {
+            if (c.moveToFirst()) {
+                return new FolderRecord(c.getLong(0), c.getString(1), c.getLong(2), 0);
+            }
+            return null;
+        }
+    }
+
+    public synchronized void clearAllData() {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete(TABLE_COVERS, null, null);
+            db.delete(TABLE_BOOKS, null, null);
+            db.delete(TABLE_FOLDERS, null, null);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     public synchronized void renameFolder(long id, String newName) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues cv = new ContentValues();

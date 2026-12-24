@@ -2,6 +2,7 @@ package io.github.mcank845.reader.ui;
 
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.EditText;
@@ -11,6 +12,9 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.google.android.material.appbar.MaterialToolbar;
@@ -23,6 +27,54 @@ import io.github.mcank845.reader.data.AppPrefs;
 import io.github.mcank845.reader.util.SystemBarsHelper;
 
 public class SettingsActivity extends AppCompatActivity {
+    private final ActivityResultLauncher<String> backupExportLauncher =
+            registerForActivityResult(new ActivityResultContracts.CreateDocument("application/zip"), uri -> {
+                if (uri == null) return;
+                Toast.makeText(this, "正在打包备份…", Toast.LENGTH_SHORT).show();
+                new Thread(() -> {
+                    try {
+                        io.github.mcank845.reader.util.BackupHelper.BackupSummary s =
+                                io.github.mcank845.reader.util.BackupHelper.exportBackup(getApplicationContext(), uri);
+                        runOnUiThread(() -> Toast.makeText(this,
+                                "备份完成：" + s.bookCount + " 本书，" + s.folderCount + " 个文件夹",
+                                Toast.LENGTH_LONG).show());
+                    } catch (Exception e) {
+                        runOnUiThread(() -> Toast.makeText(this,
+                                "备份失败：" + (e.getMessage() == null ? "未知错误" : e.getMessage()),
+                                Toast.LENGTH_LONG).show());
+                    }
+                }).start();
+            });
+
+    private final ActivityResultLauncher<String[]> backupRestoreLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+                if (uri == null) return;
+                new AlertDialog.Builder(this)
+                        .setTitle("选择恢复模式")
+                        .setMessage("合并导入会保留现有书籍并跳过重复项；覆盖恢复会清空现有书架后再恢复。")
+                        .setPositiveButton("合并导入", (d, w) -> runRestore(uri, false))
+                        .setNegativeButton("覆盖现有书架", (d, w) -> runRestore(uri, true))
+                        .setNeutralButton("取消", null)
+                        .show();
+            });
+
+    private void runRestore(Uri uri, boolean overwrite) {
+        Toast.makeText(this, "正在恢复备份…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                io.github.mcank845.reader.util.BackupHelper.RestoreSummary s =
+                        io.github.mcank845.reader.util.BackupHelper.restoreBackup(getApplicationContext(), uri, overwrite);
+                runOnUiThread(() -> Toast.makeText(this,
+                        "恢复完成：新增 " + s.restoredBooks + " 本，跳过重复 " + s.skippedDuplicates + " 本",
+                        Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        "恢复失败：" + (e.getMessage() == null ? "未知错误" : e.getMessage()),
+                        Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -133,6 +185,11 @@ public class SettingsActivity extends AppCompatActivity {
         // About
         MaterialButton btnAbout = findViewById(R.id.btn_open_about);
         btnAbout.setOnClickListener(v -> startActivity(new Intent(this, AboutActivity.class)));
+
+        findViewById(R.id.btn_backup_export).setOnClickListener(v ->
+                backupExportLauncher.launch(io.github.mcank845.reader.util.BackupHelper.defaultBackupFileName()));
+        findViewById(R.id.btn_backup_restore).setOnClickListener(v ->
+                backupRestoreLauncher.launch(new String[]{"application/zip", "application/octet-stream", "*/*"}));
 
         // TTS settings
         EditText etTtsBaseUrl = findViewById(R.id.et_tts_base_url);
