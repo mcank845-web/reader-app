@@ -239,14 +239,17 @@
         <!-- Floating half-rounded pill navigation bar: ONLY 书架 / 下载 -->
         <LinearLayout
             android:id="@+id/bottom_nav"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="60dp"
             android:layout_gravity="center_horizontal|bottom"
+            android:layout_marginStart="28dp"
+            android:layout_marginEnd="28dp"
             android:layout_marginBottom="14dp"
             android:background="@drawable/bg_pill_nav"
+            android:clickable="true"
             android:elevation="10dp"
+            android:focusable="true"
             android:gravity="center_vertical"
-            android:minWidth="248dp"
             android:orientation="horizontal"
             android:paddingStart="16dp"
             android:paddingEnd="16dp">
@@ -256,6 +259,8 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
                 android:gravity="center"
                 android:minWidth="96dp"
                 android:orientation="vertical">

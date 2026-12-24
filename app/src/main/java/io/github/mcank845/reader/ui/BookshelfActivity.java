@@ -202,6 +202,7 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
         findViewById(R.id.btn_action_export).setOnClickListener(v -> handleSelectionExportAction());
 
         // Bottom pill nav: ONLY 书架 / 下载
+        findViewById(R.id.nav_bookshelf).setOnClickListener(v -> {});
         findViewById(R.id.nav_download).setOnClickListener(v -> openDownload());
         btnEmptyImport.setOnClickListener(v -> launchFilePicker());
         btnEmptyDownload.setOnClickListener(v -> openDownload());
