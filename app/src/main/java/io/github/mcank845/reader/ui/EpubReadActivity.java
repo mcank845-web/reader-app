@@ -74,6 +74,9 @@ public class EpubReadActivity extends AppCompatActivity {
     private boolean overlaysVisible = false;
     private ReaderTtsController ttsController;
     private int pendingTtsFeedChapter = -1;
+    private String searchHighlightKeyword = null;
+    private int searchHighlightChapter = -1;
+    private int searchHighlightOffset = -1;
 
     private EpubChapterRenderer.RenderedChapter rendered;
     private List<Page> pages = Collections.emptyList();
@@ -185,6 +188,10 @@ public class EpubReadActivity extends AppCompatActivity {
         findViewById(R.id.btn_tts).setOnClickListener(v -> {
             if (overlaysVisible) toggleOverlays();
             ttsController.triggerStart();
+        });
+        findViewById(R.id.btn_reader_search).setOnClickListener(v -> {
+            if (overlaysVisible) toggleOverlays();
+            showInBookSearch();
         });
         ttsController.attach();
 
@@ -436,6 +443,15 @@ public class EpubReadActivity extends AppCompatActivity {
         int s = Math.max(0, Math.min(page.getStart(), rendered.text.length()));
         int e = Math.max(s, Math.min(page.getEnd(), rendered.text.length()));
         CharSequence pageText = rendered.text.subSequence(s, e);
+        if (searchHighlightKeyword != null && searchHighlightChapter == currentChapter
+                && searchHighlightOffset >= s && searchHighlightOffset < e) {
+            int rel = searchHighlightOffset - s;
+            int endRel = Math.min(pageText.length(), rel + searchHighlightKeyword.length());
+            android.text.SpannableString ss = new android.text.SpannableString(pageText.toString());
+            ss.setSpan(new android.text.style.BackgroundColorSpan(0x88FFB74D), rel, endRel,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            pageText = ss;
+        }
         if (ttsController != null) {
             pageText = ttsController.applyHighlight(pageText, s, e);
         }
@@ -490,6 +506,41 @@ public class EpubReadActivity extends AppCompatActivity {
         toolbar.setVisibility(vis);
         bottomBar.setVisibility(vis);
         updateSystemBarIcons();
+    }
+
+    private void showInBookSearch() {
+        if (epubBook == null || chapterCount <= 0) return;
+        final int w = Math.max(200, tvContent.getWidth());
+        final int h = Math.max(200, tvContent.getHeight());
+        InBookSearchDialog.show(this, new InBookSearchDialog.SearchProvider() {
+            @Override public int getChapterCount() { return chapterCount; }
+            @Override public String getChapterTitle(int ch) {
+                try {
+                    String t = epubBook.getChapter(ch).getTitle();
+                    return (t == null || t.isEmpty()) ? ("第 " + (ch + 1) + " 章") : t;
+                } catch (Throwable t) {
+                    return "第 " + (ch + 1) + " 章";
+                }
+            }
+            @Override public String getChapterPlainText(int ch) {
+                try {
+                    return EpubChapterRenderer.render(epubBook, ch, getResources(), w, h).text.toString();
+                } catch (Throwable t) {
+                    return "";
+                }
+            }
+        }, (hit, kw) -> {
+            searchHighlightKeyword = kw;
+            searchHighlightChapter = hit.chapterIndex;
+            searchHighlightOffset = hit.offsetInChapter;
+            if (hit.chapterIndex == currentChapter && rendered != null) {
+                currentPage = findPageForOffset(pages, hit.offsetInChapter);
+                renderCurrentPage();
+                saveProgress();
+            } else {
+                loadChapter(hit.chapterIndex, hit.offsetInChapter, null);
+            }
+        });
     }
 
     private void showTocDialog() {

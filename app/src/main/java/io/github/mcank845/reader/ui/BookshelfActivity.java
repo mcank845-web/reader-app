@@ -61,6 +61,9 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
     private View bottomNav;
     private View selectionActionBar;
     private TextView btnActionFolder;
+    private EditText etSearch;
+    private View btnClearSearch;
+    private String searchQuery = "";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
@@ -80,6 +83,24 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
                     return;
                 }
                 importUris(uris);
+            });
+
+    private final ActivityResultLauncher<Uri> importTreeLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), treeUri -> {
+                if (treeUri == null) return;
+                Toast.makeText(this, "正在扫描文件夹…", Toast.LENGTH_SHORT).show();
+                executor.execute(() -> {
+                    List<Uri> uris = io.github.mcank845.reader.util.TreeImportHelper.collectBookUris(
+                            getApplicationContext(), treeUri);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (uris.isEmpty()) {
+                            Toast.makeText(this, "未在该目录找到 TXT / EPUB / PDF 文件", Toast.LENGTH_SHORT).show();
+                        } else {
+                            importUris(uris);
+                        }
+                    });
+                });
             });
 
     private final ActivityResultLauncher<Uri> exportTreeLauncher =
@@ -191,15 +212,29 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
         // Top-right 3 buttons: 设置 / 导入 / 导出
         findViewById(R.id.btn_settings).setOnClickListener(v ->
                 startActivity(new Intent(this, SettingsActivity.class)));
-        findViewById(R.id.btn_import).setOnClickListener(v -> launchFilePicker());
+        findViewById(R.id.btn_import).setOnClickListener(v -> showImportOptionsDialog());
         findViewById(R.id.btn_export).setOnClickListener(v -> enterSelectionMode());
         btnFolderBack.setOnClickListener(v -> closeFolder());
+
+        etSearch = findViewById(R.id.et_bookshelf_search);
+        btnClearSearch = findViewById(R.id.btn_clear_search);
+        etSearch.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                searchQuery = s == null ? "" : s.toString().trim();
+                btnClearSearch.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
+                applyBookshelfFilter();
+            }
+        });
+        btnClearSearch.setOnClickListener(v -> etSearch.setText(""));
 
         // Selection bar buttons
         btnSelectAll.setOnClickListener(v -> adapter.selectAllOrClear());
         findViewById(R.id.btn_cancel_selection).setOnClickListener(v -> exitSelectionMode());
         btnActionFolder.setOnClickListener(v -> handleSelectionFolderAction());
         findViewById(R.id.btn_action_export).setOnClickListener(v -> handleSelectionExportAction());
+        findViewById(R.id.btn_action_delete).setOnClickListener(v -> handleSelectionDeleteAction());
 
         // Bottom pill nav: ONLY 书架 / 下载
         findViewById(R.id.nav_bookshelf).setOnClickListener(v -> {});
@@ -327,6 +362,48 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
     private void closeFolder() {
         currentFolder = null;
         refreshBooks();
+    }
+
+    private void showImportOptionsDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("导入书籍")
+                .setItems(new String[]{"选择书籍文件", "从文件夹批量导入"}, (d, which) -> {
+                    if (which == 0) {
+                        launchFilePicker();
+                    } else {
+                        try {
+                            importTreeLauncher.launch(null);
+                        } catch (Throwable t) {
+                            Toast.makeText(this, "无法打开目录选择器", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private void handleSelectionDeleteAction() {
+        List<BookRecord> selected = adapter.getSelectedBooks();
+        if (selected.isEmpty()) {
+            Toast.makeText(this, "请先选择要删除的书籍", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("批量删除")
+                .setMessage("确定删除选中的 " + selected.size() + " 本书籍？将同时清理私有副本与自定义封面。")
+                .setPositiveButton("删除", (d, w) -> executor.execute(() -> {
+                    for (BookRecord b : selected) {
+                        BookImporter.deleteBookFiles(getApplicationContext(), b);
+                        db.deleteBook(b.id);
+                    }
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        Toast.makeText(this, "已删除 " + selected.size() + " 本书", Toast.LENGTH_SHORT).show();
+                        exitSelectionMode();
+                        refreshBooks();
+                    });
+                }))
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void launchFilePicker() {
@@ -458,26 +535,57 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
                     tvHeaderSubtitle.setText("FOLDER · " + books.size() + " 本");
                 }
 
-                adapter.submitData(folders, books);
-                boolean isEmpty = folders.isEmpty() && books.isEmpty();
-                if (isEmpty) {
-                    emptyState.setVisibility(View.VISIBLE);
-                    rvBooks.setVisibility(View.GONE);
-                    if (activeFolder == null) {
-                        tvEmptyTitle.setText(R.string.empty_bookshelf_title);
-                        tvEmptyDesc.setText(R.string.empty_bookshelf_desc);
-                        emptyActions.setVisibility(View.VISIBLE);
-                    } else {
-                        tvEmptyTitle.setText("文件夹是空的");
-                        tvEmptyDesc.setText("可在外层书架多选书籍放入此文件夹");
-                        emptyActions.setVisibility(View.GONE);
-                    }
-                } else {
-                    emptyState.setVisibility(View.GONE);
-                    rvBooks.setVisibility(View.VISIBLE);
-                }
+                applyBookshelfFilter();
             });
         });
+    }
+
+    private void applyBookshelfFilter() {
+        FolderRecord activeFolder = currentFolder;
+        List<FolderRecord> folders = cachedFolders;
+        List<BookRecord> books = cachedBooks;
+        String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!q.isEmpty()) {
+            List<FolderRecord> filteredFolders = new ArrayList<>();
+            for (FolderRecord f : folders) {
+                if (f.name != null && f.name.toLowerCase(java.util.Locale.ROOT).contains(q)) {
+                    filteredFolders.add(f);
+                }
+            }
+            List<BookRecord> filteredBooks = new ArrayList<>();
+            for (BookRecord b : books) {
+                String title = b.title == null ? "" : b.title.toLowerCase(java.util.Locale.ROOT);
+                String author = b.author == null ? "" : b.author.toLowerCase(java.util.Locale.ROOT);
+                String file = b.filePath == null ? "" : new java.io.File(b.filePath).getName().toLowerCase(java.util.Locale.ROOT);
+                if (title.contains(q) || author.contains(q) || file.contains(q)) {
+                    filteredBooks.add(b);
+                }
+            }
+            folders = filteredFolders;
+            books = filteredBooks;
+        }
+        adapter.submitData(folders, books);
+        boolean isEmpty = folders.isEmpty() && books.isEmpty();
+        if (isEmpty) {
+            emptyState.setVisibility(View.VISIBLE);
+            rvBooks.setVisibility(View.GONE);
+            if (!q.isEmpty()) {
+                tvEmptyTitle.setText("未找到匹配书籍");
+                tvEmptyDesc.setText("尝试更换关键词或清除搜索条件");
+                emptyActions.setVisibility(View.GONE);
+            } else if (activeFolder == null) {
+                tvEmptyTitle.setText(R.string.empty_bookshelf_title);
+                tvEmptyDesc.setText(R.string.empty_bookshelf_desc);
+                emptyActions.setVisibility(View.VISIBLE);
+            } else {
+                tvEmptyTitle.setText("文件夹是空的");
+                tvEmptyDesc.setText("可在外层书架多选书籍放入此文件夹");
+                emptyActions.setVisibility(View.GONE);
+            }
+        } else {
+            emptyState.setVisibility(View.GONE);
+            rvBooks.setVisibility(View.VISIBLE);
+        }
     }
 
     @Override

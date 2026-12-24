@@ -54,6 +54,9 @@ public class TxtReadActivity extends AppCompatActivity {
     private boolean overlaysVisible = false;
     private ReaderTtsController ttsController;
     private int pendingTtsFeedChapter = -1;
+    private String searchHighlightKeyword = null;
+    private int searchHighlightChapter = -1;
+    private int searchHighlightOffset = -1;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
@@ -157,6 +160,10 @@ public class TxtReadActivity extends AppCompatActivity {
         findViewById(R.id.btn_tts).setOnClickListener(v -> {
             if (overlaysVisible) toggleOverlays();
             ttsController.triggerStart();
+        });
+        findViewById(R.id.btn_reader_search).setOnClickListener(v -> {
+            if (overlaysVisible) toggleOverlays();
+            showInBookSearch();
         });
         ttsController.attach();
 
@@ -312,6 +319,15 @@ public class TxtReadActivity extends AppCompatActivity {
         int s = Math.max(0, Math.min(span.start, currentChapterText.length()));
         int e = Math.max(s, Math.min(span.end, currentChapterText.length()));
         CharSequence pageText = currentChapterText.subSequence(s, e);
+        if (searchHighlightKeyword != null && searchHighlightChapter == currentChapter
+                && searchHighlightOffset >= s && searchHighlightOffset < e) {
+            int rel = searchHighlightOffset - s;
+            int endRel = Math.min(pageText.length(), rel + searchHighlightKeyword.length());
+            android.text.SpannableString ss = new android.text.SpannableString(pageText.toString());
+            ss.setSpan(new android.text.style.BackgroundColorSpan(0x88FFB74D), rel, endRel,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            pageText = ss;
+        }
         if (ttsController != null) {
             pageText = ttsController.applyHighlight(pageText, s, e);
         }
@@ -369,6 +385,31 @@ public class TxtReadActivity extends AppCompatActivity {
         toolbar.setVisibility(vis);
         bottomBar.setVisibility(vis);
         updateSystemBarIcons();
+    }
+
+    private void showInBookSearch() {
+        if (index == null || index.chapters.isEmpty()) return;
+        InBookSearchDialog.show(this, new InBookSearchDialog.SearchProvider() {
+            @Override public int getChapterCount() { return index.chapters.size(); }
+            @Override public String getChapterTitle(int ch) { return index.chapters.get(ch).title; }
+            @Override public String getChapterPlainText(int ch) {
+                try {
+                    return TxtEngine.readChapter(index, ch);
+                } catch (Throwable t) {
+                    return "";
+                }
+            }
+        }, (hit, kw) -> {
+            searchHighlightKeyword = kw;
+            searchHighlightChapter = hit.chapterIndex;
+            searchHighlightOffset = hit.offsetInChapter;
+            if (hit.chapterIndex == currentChapter) {
+                repaginateCurrent(hit.offsetInChapter);
+                saveProgress();
+            } else {
+                jumpChapter(hit.chapterIndex, hit.offsetInChapter);
+            }
+        });
     }
 
     private void showTocDialog() {
