@@ -22,6 +22,7 @@
         <activity
             android:name=".ui.BookshelfActivity"
             android:exported="true"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -32,18 +33,21 @@
         <activity
             android:name=".ui.TxtReadActivity"
             android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.ReaderApp.Reader" />
 
         <activity
             android:name=".ui.EpubReadActivity"
             android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.ReaderApp.Reader" />
 
         <activity
             android:name=".ui.PdfReadActivity"
             android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.ReaderApp.Reader" />
 
@@ -51,6 +55,7 @@
             android:name=".ui.DownloadActivity"
             android:exported="false"
             android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <activity
@@ -60,7 +65,8 @@
 
         <activity
             android:name=".ui.SettingsActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ui.AboutActivity"

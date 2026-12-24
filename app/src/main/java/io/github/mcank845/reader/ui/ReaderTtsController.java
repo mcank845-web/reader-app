@@ -94,9 +94,7 @@ public final class ReaderTtsController implements TtsPlaybackService.Listener {
         if (overlapEnd <= overlapStart || overlapStart < 0 || overlapEnd > pageText.length()) {
             return pageText;
         }
-        SpannableString ss = pageText instanceof SpannableString
-                ? new SpannableString(pageText)
-                : new SpannableString(pageText.toString());
+        android.text.SpannableStringBuilder ss = new android.text.SpannableStringBuilder(pageText);
         ss.setSpan(new BackgroundColorSpan(HIGHLIGHT_COLOR), overlapStart, overlapEnd,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         return ss;

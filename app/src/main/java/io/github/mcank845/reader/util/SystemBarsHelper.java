@@ -60,6 +60,8 @@ public final class SystemBarsHelper {
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
             Insets insets = windowInsets.getInsets(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            Insets imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+            int bottomInset = Math.max(insets.bottom, imeInsets.bottom);
             if (toolbar != null) {
                 toolbar.setPadding(
                         toolbarBaseLeft + insets.left,
@@ -77,7 +79,7 @@ public final class SystemBarsHelper {
                         bottomBaseLeft + insets.left,
                         bottomTarget.getPaddingTop(),
                         bottomBaseRight + insets.right,
-                        bottomBaseBottom + insets.bottom);
+                        bottomBaseBottom + bottomInset);
             }
             return windowInsets;
         });

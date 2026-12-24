@@ -57,8 +57,12 @@
                 android:id="@+id/tv_page_content"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
                 android:includeFontPadding="false"
+                android:longClickable="true"
                 android:textColor="@color/reader_fg_paper"
+                android:textIsSelectable="true"
                 android:textSize="18sp" />
 
             <ProgressBar
@@ -68,11 +72,12 @@
                 android:layout_gravity="center"
                 android:visibility="gone" />
 
-            <!-- Invisible tap zones: left=prev, center=menu, right=next -->
+            <!-- Tap zones disabled (handled directly on tv_page_content with long-press selection) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:visibility="gone">
 
                 <View
                     android:id="@+id/tap_prev"

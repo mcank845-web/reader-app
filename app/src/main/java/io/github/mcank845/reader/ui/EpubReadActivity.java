@@ -152,36 +152,22 @@ public class EpubReadActivity extends AppCompatActivity {
         toolbar.setTitle(bookRecord.title);
         toolbar.setNavigationOnClickListener(v -> finish());
 
-        SwipeTapHelper.attachAll(
-                findViewById(R.id.tap_prev),
-                findViewById(R.id.tap_center),
-                findViewById(R.id.tap_next),
-                new SwipeTapHelper.Callbacks() {
-                    @Override
-                    public void onTapPrev() {
-                        onTapPrevZone();
-                    }
-
-                    @Override
-                    public void onTapCenter() {
-                        toggleOverlays();
-                    }
-
-                    @Override
-                    public void onTapNext() {
-                        onTapNextZone();
-                    }
-
-                    @Override
-                    public void onSwipeNextPage() {
-                        turnNextPage();
-                    }
-
-                    @Override
-                    public void onSwipePrevPage() {
-                        turnPrevPage();
-                    }
-                });
+        ReaderTextSelectionHelper.attach(this, tvContent, new ReaderTextSelectionHelper.Callbacks() {
+            @Override public BookRecord getBook() { return bookRecord; }
+            @Override public int getCurrentChapter() { return currentChapter; }
+            @Override public String getCurrentChapterTitle() {
+                return tvHeader.getText() == null ? "" : tvHeader.getText().toString();
+            }
+            @Override public int getCurrentPageStart() {
+                return pages.isEmpty() ? 0 : pages.get(Math.max(0, Math.min(currentPage, pages.size() - 1))).getStart();
+            }
+            @Override public void onTapPrev() { onTapPrevZone(); }
+            @Override public void onTapCenter() { toggleOverlays(); }
+            @Override public void onTapNext() { onTapNextZone(); }
+            @Override public void onSwipeNextPage() { turnNextPage(); }
+            @Override public void onSwipePrevPage() { turnPrevPage(); }
+            @Override public void onNotesOrBookmarksChanged() { renderCurrentPage(); }
+        });
         findViewById(R.id.btn_prev_chapter).setOnClickListener(v -> loadChapter(currentChapter - 1, 0, null));
         findViewById(R.id.btn_next_chapter).setOnClickListener(v -> loadChapter(currentChapter + 1, 0, null));
         findViewById(R.id.btn_prev_page).setOnClickListener(v -> turnPrevPage());
@@ -542,25 +528,14 @@ public class EpubReadActivity extends AppCompatActivity {
         int e = Math.max(s, Math.min(page.getEnd(), rendered.text.length()));
         CharSequence pageText = rendered.text.subSequence(s, e);
         if (bookRecord != null) {
-            java.util.List<io.github.mcank845.reader.data.BookNoteRecord> chNotes = db.listNotesForChapter(bookRecord.id, currentChapter);
-            if (!chNotes.isEmpty()) {
-                android.text.SpannableString ss = new android.text.SpannableString(pageText.toString());
-                for (io.github.mcank845.reader.data.BookNoteRecord n : chNotes) {
-                    int ns = Math.max(s, n.startOffset) - s;
-                    int ne = Math.min(e, n.endOffset) - s;
-                    if (ne > ns && ns >= 0 && ne <= ss.length()) {
-                        ss.setSpan(new android.text.style.BackgroundColorSpan(0x444FC3F7), ns, ne,
-                                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    }
-                }
-                pageText = ss;
-            }
+            pageText = ReaderTextSelectionHelper.decoratePageText(
+                    this, bookRecord.id, currentChapter, pageText, s, e);
         }
         if (searchHighlightKeyword != null && searchHighlightChapter == currentChapter
                 && searchHighlightOffset >= s && searchHighlightOffset < e) {
             int rel = searchHighlightOffset - s;
             int endRel = Math.min(pageText.length(), rel + searchHighlightKeyword.length());
-            android.text.SpannableString ss = new android.text.SpannableString(pageText.toString());
+            android.text.SpannableStringBuilder ss = new android.text.SpannableStringBuilder(pageText);
             ss.setSpan(new android.text.style.BackgroundColorSpan(0x88FFB74D), rel, endRel,
                     android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             pageText = ss;
@@ -568,7 +543,8 @@ public class EpubReadActivity extends AppCompatActivity {
         if (ttsController != null) {
             pageText = ttsController.applyHighlight(pageText, s, e);
         }
-        tvContent.setText(pageText);
+        tvContent.setText(pageText, TextView.BufferType.SPANNABLE);
+        tvContent.scrollTo(0, 0);
         tvFooterRight.setText((currentPage + 1) + "/" + pages.size() + " · "
                 + (currentChapter + 1) + "/" + chapterCount + "章");
     }

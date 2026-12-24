@@ -18,7 +18,7 @@ import java.util.List;
  */
 public final class BookDatabaseHelper extends SQLiteOpenHelper {
     private static final String DB_NAME = "reader_library.db";
-    private static final int DB_VERSION = 4;
+    private static final int DB_VERSION = 5;
 
     private static final String TABLE_BOOKS = "books";
     private static final String COL_ID = "id";
@@ -117,6 +117,12 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         if (oldVersion < 4) {
             createV4Tables(db);
         }
+        if (oldVersion < 5) {
+            try {
+                db.execSQL("ALTER TABLE " + TABLE_BOOKMARKS + " ADD COLUMN end_offset INTEGER NOT NULL DEFAULT 0");
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private static void createV4Tables(SQLiteDatabase db) {
@@ -156,6 +162,7 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
                 + "chapter_index INTEGER NOT NULL, "
                 + "chapter_title TEXT NOT NULL DEFAULT '', "
                 + "offset INTEGER NOT NULL DEFAULT 0, "
+                + "end_offset INTEGER NOT NULL DEFAULT 0, "
                 + "snippet TEXT NOT NULL DEFAULT '', "
                 + "created_at INTEGER NOT NULL DEFAULT 0"
                 + ")");
@@ -474,12 +481,19 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
 
     public synchronized long insertBookmark(long bookId, int chapterIndex, String chapterTitle,
                                             int offset, String snippet) {
+        int endOff = offset + (snippet == null ? 0 : snippet.length());
+        return insertBookmark(bookId, chapterIndex, chapterTitle, offset, endOff, snippet);
+    }
+
+    public synchronized long insertBookmark(long bookId, int chapterIndex, String chapterTitle,
+                                            int offset, int endOffset, String snippet) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues cv = new ContentValues();
         cv.put("book_id", bookId);
         cv.put("chapter_index", chapterIndex);
         cv.put("chapter_title", chapterTitle == null ? "" : chapterTitle);
         cv.put("offset", offset);
+        cv.put("end_offset", Math.max(offset, endOffset));
         cv.put("snippet", snippet == null ? "" : snippet);
         cv.put("created_at", System.currentTimeMillis());
         return db.insert(TABLE_BOOKMARKS, null, cv);
@@ -491,15 +505,21 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
     }
 
     public synchronized BookBookmarkRecord findBookmarkAt(long bookId, int chapterIndex, int pageStart, int pageEnd) {
+        return findBookmarkOverlapping(bookId, chapterIndex, pageStart, Math.max(pageStart + 1, pageEnd));
+    }
+
+    public synchronized BookBookmarkRecord findBookmarkOverlapping(long bookId, int chapterIndex, int startOffset, int endOffset) {
+        int safeEnd = Math.max(startOffset + 1, endOffset);
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT id, book_id, chapter_index, chapter_title, offset, snippet, created_at "
-                        + "FROM " + TABLE_BOOKMARKS + " WHERE book_id=? AND chapter_index=? AND offset>=? AND offset<? LIMIT 1",
+                "SELECT id, book_id, chapter_index, chapter_title, offset, end_offset, snippet, created_at "
+                        + "FROM " + TABLE_BOOKMARKS + " WHERE book_id=? AND chapter_index=? "
+                        + "AND ((end_offset > ? AND offset < ?) OR (offset >= ? AND offset < ?)) LIMIT 1",
                 new String[]{String.valueOf(bookId), String.valueOf(chapterIndex),
-                        String.valueOf(pageStart), String.valueOf(Math.max(pageStart + 1, pageEnd))})) {
+                        String.valueOf(startOffset), String.valueOf(safeEnd),
+                        String.valueOf(startOffset), String.valueOf(safeEnd)})) {
             if (c.moveToFirst()) {
-                return new BookBookmarkRecord(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3),
-                        c.getInt(4), c.getString(5), c.getLong(6));
+                return readBookmarkRow(c);
             }
         }
         return null;
@@ -509,15 +529,39 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         List<BookBookmarkRecord> out = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT id, book_id, chapter_index, chapter_title, offset, snippet, created_at "
+                "SELECT id, book_id, chapter_index, chapter_title, offset, end_offset, snippet, created_at "
                         + "FROM " + TABLE_BOOKMARKS + " WHERE book_id=? ORDER BY chapter_index ASC, offset ASC",
                 new String[]{String.valueOf(bookId)})) {
             while (c.moveToNext()) {
-                out.add(new BookBookmarkRecord(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3),
-                        c.getInt(4), c.getString(5), c.getLong(6)));
+                out.add(readBookmarkRow(c));
             }
         }
         return out;
+    }
+
+    public synchronized List<BookBookmarkRecord> listBookmarksForChapter(long bookId, int chapterIndex) {
+        List<BookBookmarkRecord> out = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT id, book_id, chapter_index, chapter_title, offset, end_offset, snippet, created_at "
+                        + "FROM " + TABLE_BOOKMARKS + " WHERE book_id=? AND chapter_index=? ORDER BY offset ASC",
+                new String[]{String.valueOf(bookId), String.valueOf(chapterIndex)})) {
+            while (c.moveToNext()) {
+                out.add(readBookmarkRow(c));
+            }
+        }
+        return out;
+    }
+
+    private static BookBookmarkRecord readBookmarkRow(Cursor c) {
+        int off = c.getInt(4);
+        int endOff = c.getInt(5);
+        String snippet = c.getString(6);
+        if (endOff <= off && snippet != null) {
+            endOff = off + snippet.length();
+        }
+        return new BookBookmarkRecord(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3),
+                off, endOff, snippet, c.getLong(7));
     }
 
     public synchronized void renameFolder(long id, String newName) {

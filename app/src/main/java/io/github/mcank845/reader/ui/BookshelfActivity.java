@@ -789,6 +789,9 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
                 });
             });
         }));
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
         dialog.show();
     }
 
@@ -835,6 +838,9 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
                 });
             });
         }));
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
         dialog.show();
     }
 
@@ -898,6 +904,9 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
                 });
             });
         }));
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
         dialog.show();
     }
 

@@ -194,6 +194,7 @@ public final class BackupHelper {
                     bmj.put("chapterIndex", bm.chapterIndex);
                     bmj.put("chapterTitle", bm.chapterTitle);
                     bmj.put("offset", bm.offset);
+                    bmj.put("endOffset", bm.endOffset);
                     bmj.put("snippet", bm.snippet);
                     bmArr.put(bmj);
                 }
@@ -416,10 +417,14 @@ public final class BackupHelper {
                     if (bmArr != null) {
                         for (int bi = 0; bi < bmArr.length(); bi++) {
                             JSONObject bmj = bmArr.getJSONObject(bi);
+                            int off = bmj.optInt("offset", 0);
+                            String snip = bmj.optString("snippet", "");
+                            int endOff = bmj.optInt("endOffset", off + snip.length());
                             db.insertBookmark(newBookId, bmj.optInt("chapterIndex", 0),
                                     bmj.optString("chapterTitle", ""),
-                                    bmj.optInt("offset", 0),
-                                    bmj.optString("snippet", ""));
+                                    off,
+                                    endOff,
+                                    snip);
                         }
                     }
                     restoredBooks++;
