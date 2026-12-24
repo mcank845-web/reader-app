@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Web UI 端口（固定）"
+        android:textColor="@color/black"/>
+    <TextView
+        android:id="@+id/tomato_setting_tv_port"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="@color/gray"
+        android:textSize="14sp"
+        android:layout_marginBottom="12dp"/>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="数据目录"
+        android:textColor="@color/black"/>
+    <TextView
+        android:id="@+id/tomato_setting_tv_data_dir"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="@color/gray"
+        android:textSize="13sp"
+        android:layout_marginBottom="12dp"/>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="访问密码（留空 = 无密码）"
+        android:textColor="@color/black"/>
+    <EditText
+        android:id="@+id/tomato_setting_et_password"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="可选"
+        android:inputType="text"/>
+</LinearLayout>

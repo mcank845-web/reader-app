@@ -1,0 +1,23 @@
+package com.example.newbiechen.ireader;
+
+import android.app.Application;
+import android.content.Context;
+
+/**
+ * Created by newbiechen on 17-4-15.
+ * 阶段 1：移除 DownloadService（在线下载）与 LeakCanary（老版本与 Java 17 不兼容）。
+ */
+
+public class App extends Application {
+    private static Context sInstance;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        sInstance = this;
+    }
+
+    public static Context getContext() {
+        return sInstance;
+    }
+}
