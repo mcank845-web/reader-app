@@ -1,0 +1,284 @@
+package io.github.mcank845.reader.ui;
+
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.android.material.appbar.MaterialToolbar;
+
+import java.io.File;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import io.github.mcank845.pdfkit.PageSize;
+import io.github.mcank845.pdfkit.PdfBook;
+import io.github.mcank845.pdfkit.PdfKit;
+import io.github.mcank845.pdfkit.PdfKitException;
+import io.github.mcank845.reader.R;
+import io.github.mcank845.reader.data.BookDatabaseHelper;
+import io.github.mcank845.reader.data.BookRecord;
+import io.github.mcank845.reader.util.BookImporter;
+import io.github.mcank845.reader.util.BookRouter;
+
+public class PdfReadActivity extends AppCompatActivity {
+    private FrameLayout pdfCanvas;
+    private ImageView ivPage;
+    private ProgressBar progressBar;
+    private TextView tvError;
+    private TextView tvPageSize;
+    private TextView tvPageIndicator;
+    private MaterialToolbar toolbar;
+    private LinearLayout bottomBar;
+
+    private BookDatabaseHelper db;
+    private BookRecord bookRecord;
+    // All PdfBook operations MUST execute on this single worker thread.
+    private final ExecutorService pdfThread = Executors.newSingleThreadExecutor();
+    private PdfBook pdfBook;
+    private int pageCount = 0;
+    private int currentPage = 0;
+    private Bitmap currentBitmap;
+    private boolean overlaysVisible = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_pdf_reader);
+
+        db = BookDatabaseHelper.getInstance(this);
+        long bookId = getIntent().getLongExtra(BookRouter.EXTRA_BOOK_ID, -1);
+        bookRecord = db.getById(bookId);
+        if (bookRecord == null) {
+            Toast.makeText(this, "未找到书籍记录", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+
+        pdfCanvas = findViewById(R.id.pdf_canvas);
+        ivPage = findViewById(R.id.iv_pdf_page);
+        progressBar = findViewById(R.id.progress_bar);
+        tvError = findViewById(R.id.tv_pdf_error);
+        tvPageSize = findViewById(R.id.tv_pdf_size);
+        tvPageIndicator = findViewById(R.id.tv_pdf_page_indicator);
+        toolbar = findViewById(R.id.reader_toolbar);
+        bottomBar = findViewById(R.id.reader_bottom_bar);
+
+        toolbar.setTitle(bookRecord.title);
+        toolbar.setNavigationOnClickListener(v -> finish());
+
+        findViewById(R.id.tap_prev).setOnClickListener(v -> turnPrevPage());
+        findViewById(R.id.tap_next).setOnClickListener(v -> turnNextPage());
+        findViewById(R.id.tap_center).setOnClickListener(v -> toggleOverlays());
+        findViewById(R.id.btn_prev_page).setOnClickListener(v -> turnPrevPage());
+        findViewById(R.id.btn_next_page).setOnClickListener(v -> turnNextPage());
+        findViewById(R.id.btn_jump_page).setOnClickListener(v -> showJumpDialog());
+
+        currentPage = bookRecord.progressChapter;
+        pdfCanvas.post(this::openPdf);
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        pdfCanvas.post(() -> {
+            if (pdfBook != null && pageCount > 0) {
+                renderPage(currentPage);
+            }
+        });
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        saveProgress();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        ivPage.setImageDrawable(null);
+        if (currentBitmap != null && !currentBitmap.isRecycled()) {
+            currentBitmap.recycle();
+            currentBitmap = null;
+        }
+        final PdfBook toClose = pdfBook;
+        pdfBook = null;
+        pdfThread.execute(() -> {
+            if (toClose != null) {
+                toClose.close();
+            }
+        });
+        pdfThread.shutdown();
+    }
+
+    private void openPdf() {
+        progressBar.setVisibility(View.VISIBLE);
+        tvError.setVisibility(View.GONE);
+        pdfThread.execute(() -> {
+            try {
+                PdfBook opened = PdfKit.open(new File(bookRecord.filePath));
+                int count = opened.getPageCount();
+                int start = Math.max(0, Math.min(currentPage, Math.max(0, count - 1)));
+                runOnUiThread(() -> {
+                    if (isFinishing()) {
+                        pdfThread.execute(opened::close);
+                        return;
+                    }
+                    pdfBook = opened;
+                    pageCount = count;
+                    currentPage = start;
+                    if (count == 0) {
+                        progressBar.setVisibility(View.GONE);
+                        showError("该 PDF 没有页面");
+                        return;
+                    }
+                    renderPage(start);
+                });
+            } catch (PdfKitException e) {
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    progressBar.setVisibility(View.GONE);
+                    showError(BookImporter.mapPdfError(e.code));
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    progressBar.setVisibility(View.GONE);
+                    showError("打开 PDF 失败");
+                });
+            }
+        });
+    }
+
+    private void renderPage(int pageIndex) {
+        if (pdfBook == null || pageCount == 0) return;
+        int w = Math.max(240, pdfCanvas.getWidth() - 16);
+        int h = Math.max(320, pdfCanvas.getHeight() - 16);
+        // Clamp render target size to prevent OOM on ultra-high-res tablets
+        int targetW = Math.min(w, 2048);
+        int targetH = Math.min(h, 2800);
+
+        progressBar.setVisibility(View.VISIBLE);
+        final PdfBook book = pdfBook;
+        final int safeIdx = Math.max(0, Math.min(pageIndex, pageCount - 1));
+        pdfThread.execute(() -> {
+            try {
+                PageSize size = book.getPageSize(safeIdx);
+                Bitmap bmp = book.renderPage(safeIdx, targetW, targetH);
+                runOnUiThread(() -> {
+                    if (isFinishing()) {
+                        if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+                        return;
+                    }
+                    progressBar.setVisibility(View.GONE);
+                    tvError.setVisibility(View.GONE);
+                    Bitmap old = currentBitmap;
+                    currentBitmap = bmp;
+                    ivPage.setImageBitmap(bmp);
+                    if (old != null && old != bmp && !old.isRecycled()) {
+                        old.recycle();
+                    }
+                    currentPage = safeIdx;
+                    tvPageSize.setText(size.width + "×" + size.height + " pt");
+                    tvPageIndicator.setText("第 " + (safeIdx + 1) + " / " + pageCount + " 页");
+                    saveProgress();
+                });
+            } catch (PdfKitException e) {
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    progressBar.setVisibility(View.GONE);
+                    showError(BookImporter.mapPdfError(e.code));
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    progressBar.setVisibility(View.GONE);
+                    showError("渲染 PDF 页面失败");
+                });
+            }
+        });
+    }
+
+    private void turnNextPage() {
+        if (overlaysVisible) {
+            toggleOverlays();
+            return;
+        }
+        if (pageCount == 0) return;
+        if (currentPage + 1 < pageCount) {
+            renderPage(currentPage + 1);
+        } else {
+            Toast.makeText(this, "已经是最后一页", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void turnPrevPage() {
+        if (overlaysVisible) {
+            toggleOverlays();
+            return;
+        }
+        if (pageCount == 0) return;
+        if (currentPage > 0) {
+            renderPage(currentPage - 1);
+        } else {
+            Toast.makeText(this, "已经是第一页", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showJumpDialog() {
+        if (pageCount == 0) return;
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setHint("1 - " + pageCount);
+        new AlertDialog.Builder(this)
+                .setTitle("跳转到指定页")
+                .setView(input)
+                .setPositiveButton("跳转", (d, w) -> {
+                    String s = input.getText().toString().trim();
+                    if (s.isEmpty()) return;
+                    try {
+                        int p = Integer.parseInt(s) - 1;
+                        if (p >= 0 && p < pageCount) {
+                            if (overlaysVisible) toggleOverlays();
+                            renderPage(p);
+                        } else {
+                            Toast.makeText(this, "页码范围：1-" + pageCount, Toast.LENGTH_SHORT).show();
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void toggleOverlays() {
+        overlaysVisible = !overlaysVisible;
+        int vis = overlaysVisible ? View.VISIBLE : View.GONE;
+        toolbar.setVisibility(vis);
+        bottomBar.setVisibility(vis);
+    }
+
+    private void showError(String msg) {
+        tvError.setText(msg);
+        tvError.setVisibility(View.VISIBLE);
+    }
+
+    private void saveProgress() {
+        if (bookRecord == null || pageCount == 0) return;
+        String label = "第 " + (currentPage + 1) + "/" + pageCount + " 页";
+        db.updateProgress(bookRecord.id, currentPage, 0, label);
+    }
+}

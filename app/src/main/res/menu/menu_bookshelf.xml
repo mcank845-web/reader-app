@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/menu_import"
+        android:icon="@drawable/ic_add"
+        android:title="@string/action_import"
+        app:showAsAction="ifRoom|withText" />
+    <item
+        android:id="@+id/menu_download"
+        android:title="@string/action_download"
+        app:showAsAction="ifRoom|withText" />
+    <item
+        android:id="@+id/menu_sort"
+        android:title="@string/action_sort"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/menu_settings"
+        android:title="@string/action_settings"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/menu_about"
+        android:title="@string/action_about"
+        app:showAsAction="never" />
+</menu>

@@ -1,0 +1,315 @@
+package io.github.mcank845.reader.ui;
+
+import android.content.res.Configuration;
+import android.os.Bundle;
+import android.text.TextPaint;
+import android.util.TypedValue;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.android.material.appbar.MaterialToolbar;
+
+import java.io.File;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import io.github.mcank845.reader.R;
+import io.github.mcank845.reader.data.AppPrefs;
+import io.github.mcank845.reader.data.BookDatabaseHelper;
+import io.github.mcank845.reader.data.BookRecord;
+import io.github.mcank845.reader.util.BookRouter;
+import io.github.mcank845.reader.util.TextPaginator;
+import io.github.mcank845.reader.util.TxtEngine;
+
+public class TxtReadActivity extends AppCompatActivity {
+    private FrameLayout root;
+    private TextView tvHeader;
+    private TextView tvContent;
+    private TextView tvFooterLeft;
+    private TextView tvFooterRight;
+    private ProgressBar progressBar;
+    private MaterialToolbar toolbar;
+    private LinearLayout bottomBar;
+
+    private BookDatabaseHelper db;
+    private BookRecord book;
+    private TxtEngine.Index index;
+    private String currentChapterText = "";
+    private List<TextPaginator.PageSpan> pages = Collections.emptyList();
+    private int currentChapter = 0;
+    private int currentPage = 0;
+    private int pendingOffset = 0;
+    private boolean overlaysVisible = false;
+
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_text_reader);
+
+        db = BookDatabaseHelper.getInstance(this);
+        long bookId = getIntent().getLongExtra(BookRouter.EXTRA_BOOK_ID, -1);
+        book = db.getById(bookId);
+        if (book == null) {
+            Toast.makeText(this, "未找到书籍记录", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+
+        root = findViewById(R.id.reader_root);
+        tvHeader = findViewById(R.id.tv_chapter_header);
+        tvContent = findViewById(R.id.tv_page_content);
+        tvFooterLeft = findViewById(R.id.tv_page_footer_left);
+        tvFooterRight = findViewById(R.id.tv_page_footer_right);
+        progressBar = findViewById(R.id.progress_bar);
+        toolbar = findViewById(R.id.reader_toolbar);
+        bottomBar = findViewById(R.id.reader_bottom_bar);
+
+        toolbar.setTitle(book.title);
+        toolbar.setNavigationOnClickListener(v -> finish());
+
+        findViewById(R.id.tap_prev).setOnClickListener(v -> turnPrevPage());
+        findViewById(R.id.tap_next).setOnClickListener(v -> turnNextPage());
+        findViewById(R.id.tap_center).setOnClickListener(v -> toggleOverlays());
+        findViewById(R.id.btn_prev_chapter).setOnClickListener(v -> jumpChapter(currentChapter - 1, 0));
+        findViewById(R.id.btn_next_chapter).setOnClickListener(v -> jumpChapter(currentChapter + 1, 0));
+        findViewById(R.id.btn_prev_page).setOnClickListener(v -> turnPrevPage());
+        findViewById(R.id.btn_next_page).setOnClickListener(v -> turnNextPage());
+        findViewById(R.id.btn_toc).setOnClickListener(v -> showTocDialog());
+        findViewById(R.id.btn_style).setOnClickListener(v -> ReaderStyleDialog.show(this, () -> {
+            applyStyle();
+            repaginateCurrent(currentOffset());
+        }));
+
+        currentChapter = book.progressChapter;
+        pendingOffset = book.progressOffset;
+
+        applyStyle();
+        tvContent.post(this::loadIndexAndOpen);
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        final int savedOffset = currentOffset();
+        tvContent.post(() -> {
+            if (index != null) {
+                repaginateCurrent(savedOffset);
+            }
+        });
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        saveProgress();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        executor.shutdownNow();
+    }
+
+    private void applyStyle() {
+        int bg = AppPrefs.resolveReaderBg(this);
+        int fg = AppPrefs.resolveReaderFg(this);
+        float sizeSp = AppPrefs.getFontSizeSp(this);
+        float spacing = AppPrefs.getLineSpacing(this);
+
+        root.setBackgroundColor(bg);
+        tvHeader.setTextColor(fg);
+        tvContent.setTextColor(fg);
+        tvFooterLeft.setTextColor(fg);
+        tvFooterRight.setTextColor(fg);
+        tvContent.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
+        tvContent.setLineSpacing(0f, spacing);
+        tvContent.setTypeface(AppPrefs.resolveTypeface(this));
+    }
+
+    private void loadIndexAndOpen() {
+        progressBar.setVisibility(View.VISIBLE);
+        executor.execute(() -> {
+            try {
+                TxtEngine.Index idx = TxtEngine.indexFile(new File(book.filePath));
+                int targetChapter = Math.max(0, Math.min(currentChapter, Math.max(0, idx.chapters.size() - 1)));
+                String text = TxtEngine.readChapter(idx, targetChapter);
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    progressBar.setVisibility(View.GONE);
+                    index = idx;
+                    currentChapter = targetChapter;
+                    currentChapterText = text;
+                    repaginateCurrent(pendingOffset);
+                    tvFooterLeft.setText(idx.charset.name());
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    progressBar.setVisibility(View.GONE);
+                    Toast.makeText(this, "打开 TXT 失败：" + t.getMessage(), Toast.LENGTH_LONG).show();
+                    finish();
+                });
+            }
+        });
+    }
+
+    private void jumpChapter(int chapterIdx, int offset) {
+        if (index == null || index.chapters.isEmpty()) return;
+        if (chapterIdx < 0) {
+            Toast.makeText(this, "已经是第一章", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (chapterIdx >= index.chapters.size()) {
+            Toast.makeText(this, "已经是最后一章", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        progressBar.setVisibility(View.VISIBLE);
+        final boolean gotoEnd = (offset < 0);
+        executor.execute(() -> {
+            try {
+                String text = TxtEngine.readChapter(index, chapterIdx);
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    progressBar.setVisibility(View.GONE);
+                    currentChapter = chapterIdx;
+                    currentChapterText = text;
+                    repaginateCurrent(gotoEnd ? Integer.MAX_VALUE : offset);
+                    saveProgress();
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    progressBar.setVisibility(View.GONE);
+                    Toast.makeText(this, "读取章节失败", Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
+    }
+
+    private void repaginateCurrent(int targetOffset) {
+        int w = tvContent.getWidth();
+        int h = tvContent.getHeight();
+        if (w <= 0 || h <= 0) {
+            tvContent.post(() -> repaginateCurrent(targetOffset));
+            return;
+        }
+        TextPaint paint = new TextPaint(tvContent.getPaint());
+        float spacing = AppPrefs.getLineSpacing(this);
+        final String textCopy = currentChapterText;
+        executor.execute(() -> {
+            List<TextPaginator.PageSpan> computed = TextPaginator.paginate(textCopy, w, h, paint, spacing);
+            int targetPage = TextPaginator.findPageForOffset(computed, targetOffset);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                pages = computed;
+                currentPage = targetPage;
+                renderCurrentPage();
+            });
+        });
+    }
+
+    private void renderCurrentPage() {
+        if (index == null || index.chapters.isEmpty() || pages.isEmpty()) {
+            return;
+        }
+        currentPage = Math.max(0, Math.min(currentPage, pages.size() - 1));
+        TextPaginator.PageSpan span = pages.get(currentPage);
+        int s = Math.max(0, Math.min(span.start, currentChapterText.length()));
+        int e = Math.max(s, Math.min(span.end, currentChapterText.length()));
+        tvContent.setText(currentChapterText.subSequence(s, e));
+
+        TxtEngine.Chapter ch = index.chapters.get(currentChapter);
+        tvHeader.setText(ch.title);
+        tvFooterRight.setText((currentPage + 1) + "/" + pages.size() + " · "
+                + (currentChapter + 1) + "/" + index.chapters.size() + "章");
+    }
+
+    private void turnNextPage() {
+        if (overlaysVisible) {
+            toggleOverlays();
+            return;
+        }
+        if (pages.isEmpty()) return;
+        if (currentPage + 1 < pages.size()) {
+            currentPage++;
+            renderCurrentPage();
+            saveProgress();
+        } else {
+            jumpChapter(currentChapter + 1, 0);
+        }
+    }
+
+    private void turnPrevPage() {
+        if (overlaysVisible) {
+            toggleOverlays();
+            return;
+        }
+        if (pages.isEmpty()) return;
+        if (currentPage > 0) {
+            currentPage--;
+            renderCurrentPage();
+            saveProgress();
+        } else if (currentChapter > 0) {
+            jumpChapter(currentChapter - 1, -1);
+        } else {
+            Toast.makeText(this, "已经是第一页", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void toggleOverlays() {
+        overlaysVisible = !overlaysVisible;
+        int vis = overlaysVisible ? View.VISIBLE : View.GONE;
+        toolbar.setVisibility(vis);
+        bottomBar.setVisibility(vis);
+    }
+
+    private void showTocDialog() {
+        if (index == null || index.chapters.isEmpty()) {
+            return;
+        }
+        String[] titles = new String[index.chapters.size()];
+        for (int i = 0; i < index.chapters.size(); i++) {
+            titles[i] = index.chapters.get(i).title;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("目录（共 " + titles.length + " 章）")
+                .setSingleChoiceItems(titles, currentChapter, (d, which) -> {
+                    d.dismiss();
+                    if (overlaysVisible) toggleOverlays();
+                    jumpChapter(which, 0);
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private int currentOffset() {
+        if (pages.isEmpty() || currentPage < 0 || currentPage >= pages.size()) {
+            return pendingOffset;
+        }
+        return pages.get(currentPage).start;
+    }
+
+    private void saveProgress() {
+        if (book == null || index == null || index.chapters.isEmpty()) {
+            return;
+        }
+        final int ch = currentChapter;
+        final int off = currentOffset();
+        final String label = index.chapters.get(Math.max(0, Math.min(ch, index.chapters.size() - 1))).title;
+        final long id = book.id;
+        // Write synchronously on background or safe caller thread so onPause persists immediately.
+        db.updateProgress(id, ch, off, label);
+    }
+}

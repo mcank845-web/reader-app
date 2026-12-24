@@ -110,7 +110,9 @@ public final class EpubKitOpf {
                     io.github.mcank845.epubkit.EpubKitException.Code.CORRUPT.name(),
                     "container.xml has no <rootfile full-path=...>");
         }
-        String opfPath = rootFile.attr("full-path");
+        // full-path 是 IRI 引用，规范允许 percent-encoding（如 OEBPS%2Fcontent.opf）；
+        // 统一解码后再当 zip 条目名用（对无编码的路径是恒等变换）
+        String opfPath = HrefResolver.urlDecode(rootFile.attr("full-path"));
         String opfDir = HrefResolver.dirOf(opfPath);
 
         String opfContent = zip.readText(opfPath);

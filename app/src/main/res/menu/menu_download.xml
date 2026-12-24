@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/menu_refresh"
+        android:title="@string/action_refresh"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/menu_restart"
+        android:title="@string/action_restart"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/menu_import_downloaded"
+        android:title="导入本地书"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/menu_stop"
+        android:title="@string/action_stop"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/menu_tomato_settings"
+        android:title="下载器设置"
+        app:showAsAction="never" />
+</menu>

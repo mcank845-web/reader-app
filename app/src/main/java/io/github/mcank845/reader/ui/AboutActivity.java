@@ -1,0 +1,28 @@
+package io.github.mcank845.reader.ui;
+
+import android.os.Bundle;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.android.material.appbar.MaterialToolbar;
+
+import io.github.mcank845.reader.BuildConfig;
+import io.github.mcank845.reader.R;
+
+public class AboutActivity extends AppCompatActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_about);
+
+        MaterialToolbar toolbar = findViewById(R.id.toolbar);
+        toolbar.setNavigationOnClickListener(v -> finish());
+
+        TextView tvVersion = findViewById(R.id.tv_version);
+        TextView tvPkg = findViewById(R.id.tv_package_info);
+
+        tvVersion.setText("版本：" + BuildConfig.VERSION_NAME + "（versionCode " + BuildConfig.VERSION_CODE + "）");
+        tvPkg.setText("包名：" + BuildConfig.APPLICATION_ID);
+    }
+}

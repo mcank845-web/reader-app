@@ -1,0 +1,166 @@
+package io.github.mcank845.reader.data;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+
+import androidx.appcompat.app.AppCompatDelegate;
+import androidx.core.content.ContextCompat;
+
+import java.io.File;
+
+import io.github.mcank845.reader.R;
+
+public final class AppPrefs {
+    private static final String PREF_NAME = "reader_prefs";
+
+    public static final String KEY_THEME_MODE = "theme_mode"; // system | light | dark
+    public static final String KEY_SORT_MODE = "sort_mode";   // recent | title
+    public static final String KEY_FONT_SIZE_SP = "font_size_sp";
+    public static final String KEY_LINE_SPACING = "line_spacing";
+    public static final String KEY_FONT_FAMILY = "font_family"; // sans | serif | mono
+    public static final String KEY_READER_THEME = "reader_theme"; // paper | white | green | night
+    public static final String KEY_TOMATO_PASSWORD = "tomato_password";
+    public static final String KEY_TOMATO_DATA_DIR = "tomato_data_dir";
+
+    public static final String THEME_SYSTEM = "system";
+    public static final String THEME_LIGHT = "light";
+    public static final String THEME_DARK = "dark";
+
+    public static final String READER_PAPER = "paper";
+    public static final String READER_WHITE = "white";
+    public static final String READER_GREEN = "green";
+    public static final String READER_NIGHT = "night";
+
+    private AppPrefs() {
+    }
+
+    private static SharedPreferences prefs(Context ctx) {
+        return ctx.getApplicationContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static String getThemeMode(Context ctx) {
+        return prefs(ctx).getString(KEY_THEME_MODE, THEME_SYSTEM);
+    }
+
+    public static void setThemeMode(Context ctx, String mode) {
+        prefs(ctx).edit().putString(KEY_THEME_MODE, mode).apply();
+        applyNightMode(ctx);
+    }
+
+    public static void applyNightMode(Context ctx) {
+        String mode = getThemeMode(ctx);
+        if (THEME_LIGHT.equals(mode)) {
+            AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO);
+        } else if (THEME_DARK.equals(mode)) {
+            AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
+        } else {
+            AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);
+        }
+    }
+
+    public static String getSortMode(Context ctx) {
+        return prefs(ctx).getString(KEY_SORT_MODE, BookDatabaseHelper.SORT_RECENT);
+    }
+
+    public static void setSortMode(Context ctx, String mode) {
+        prefs(ctx).edit().putString(KEY_SORT_MODE, mode).apply();
+    }
+
+    public static float getFontSizeSp(Context ctx) {
+        return prefs(ctx).getFloat(KEY_FONT_SIZE_SP, 18f);
+    }
+
+    public static void setFontSizeSp(Context ctx, float sp) {
+        float clamped = Math.max(12f, Math.min(32f, sp));
+        prefs(ctx).edit().putFloat(KEY_FONT_SIZE_SP, clamped).apply();
+    }
+
+    public static float getLineSpacing(Context ctx) {
+        return prefs(ctx).getFloat(KEY_LINE_SPACING, 1.5f);
+    }
+
+    public static void setLineSpacing(Context ctx, float mult) {
+        float clamped = Math.max(1.1f, Math.min(2.4f, mult));
+        prefs(ctx).edit().putFloat(KEY_LINE_SPACING, clamped).apply();
+    }
+
+    public static String getFontFamily(Context ctx) {
+        return prefs(ctx).getString(KEY_FONT_FAMILY, "sans");
+    }
+
+    public static void setFontFamily(Context ctx, String family) {
+        prefs(ctx).edit().putString(KEY_FONT_FAMILY, family).apply();
+    }
+
+    public static Typeface resolveTypeface(Context ctx) {
+        String family = getFontFamily(ctx);
+        if ("serif".equals(family)) {
+            return Typeface.SERIF;
+        }
+        if ("mono".equals(family)) {
+            return Typeface.MONOSPACE;
+        }
+        return Typeface.SANS_SERIF;
+    }
+
+    public static String getReaderTheme(Context ctx) {
+        return prefs(ctx).getString(KEY_READER_THEME, READER_PAPER);
+    }
+
+    public static void setReaderTheme(Context ctx, String theme) {
+        prefs(ctx).edit().putString(KEY_READER_THEME, theme).apply();
+    }
+
+    public static int resolveReaderBg(Context ctx) {
+        String theme = getReaderTheme(ctx);
+        if (READER_WHITE.equals(theme)) {
+            return ContextCompat.getColor(ctx, R.color.reader_bg_white);
+        }
+        if (READER_GREEN.equals(theme)) {
+            return ContextCompat.getColor(ctx, R.color.reader_bg_green);
+        }
+        if (READER_NIGHT.equals(theme)) {
+            return ContextCompat.getColor(ctx, R.color.reader_bg_night);
+        }
+        return ContextCompat.getColor(ctx, R.color.reader_bg_paper);
+    }
+
+    public static int resolveReaderFg(Context ctx) {
+        String theme = getReaderTheme(ctx);
+        if (READER_WHITE.equals(theme)) {
+            return ContextCompat.getColor(ctx, R.color.reader_fg_white);
+        }
+        if (READER_GREEN.equals(theme)) {
+            return ContextCompat.getColor(ctx, R.color.reader_fg_green);
+        }
+        if (READER_NIGHT.equals(theme)) {
+            return ContextCompat.getColor(ctx, R.color.reader_fg_night);
+        }
+        return ContextCompat.getColor(ctx, R.color.reader_fg_paper);
+    }
+
+    public static String getTomatoPassword(Context ctx) {
+        return prefs(ctx).getString(KEY_TOMATO_PASSWORD, "");
+    }
+
+    public static void setTomatoPassword(Context ctx, String password) {
+        prefs(ctx).edit().putString(KEY_TOMATO_PASSWORD, password == null ? "" : password.trim()).apply();
+    }
+
+    public static String getDefaultTomatoDataDir(Context ctx) {
+        return new File(ctx.getFilesDir(), "tomato").getAbsolutePath();
+    }
+
+    public static String getTomatoDataDir(Context ctx) {
+        String saved = prefs(ctx).getString(KEY_TOMATO_DATA_DIR, "");
+        if (saved == null || saved.trim().isEmpty()) {
+            return getDefaultTomatoDataDir(ctx);
+        }
+        return saved.trim();
+    }
+
+    public static void setTomatoDataDir(Context ctx, String dir) {
+        prefs(ctx).edit().putString(KEY_TOMATO_DATA_DIR, dir == null ? "" : dir.trim()).apply();
+    }
+}
