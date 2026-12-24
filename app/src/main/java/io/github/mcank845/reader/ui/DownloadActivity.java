@@ -60,9 +60,8 @@ public class DownloadActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        boolean isNight = (getResources().getConfiguration().uiMode
-                & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        SystemBarsHelper.enableEdgeToEdge(this, true, isNight);
+        // Dark archive style uses light status/navigation bar icons.
+        SystemBarsHelper.enableEdgeToEdge(this, true, true);
         setContentView(R.layout.activity_download);
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);

@@ -102,29 +102,40 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Overlay Top Bar -->
+    <!-- Floating Rounded Overlay Top Bar (1.3.0 dark archive style) -->
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/reader_toolbar"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
+        android:layout_height="52dp"
         android:layout_gravity="top"
-        android:background="#E6293241"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_reader_overlay_card"
+        android:elevation="8dp"
+        android:tag="floating"
         android:theme="@style/ThemeOverlay.ReaderApp.Toolbar"
-        android:elevation="6dp"
         android:visibility="gone"
         app:navigationIcon="@drawable/ic_back"
-        app:titleTextColor="#FFFFFF" />
+        app:titleTextColor="@color/archive_text_primary" />
 
-    <!-- Overlay Bottom Control Bar -->
+    <!-- Floating Rounded Overlay Bottom Control Card (1.3.0 dark archive style) -->
     <LinearLayout
         android:id="@+id/reader_bottom_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#E6293241"
-        android:elevation="6dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="12dp"
+        android:background="@drawable/bg_reader_overlay_card"
+        android:elevation="8dp"
         android:orientation="vertical"
-        android:padding="12dp"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="12dp"
+        android:tag="floating"
         android:visibility="gone">
 
         <LinearLayout
@@ -137,38 +148,57 @@
                 android:id="@+id/btn_prev_chapter"
                 style="@style/Widget.MaterialComponents.Button.TextButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="40dp"
                 android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:text="@string/action_prev_chapter"
-                android:textColor="#FFFFFF" />
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/btn_toc"
                 style="@style/Widget.MaterialComponents.Button.TextButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="40dp"
                 android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:text="@string/action_toc"
-                android:textColor="#FFFFFF" />
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/btn_style"
                 style="@style/Widget.MaterialComponents.Button.TextButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="40dp"
                 android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:text="@string/action_style"
-                android:textColor="#FFFFFF" />
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/btn_next_chapter"
                 style="@style/Widget.MaterialComponents.Button.TextButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="40dp"
                 android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:text="@string/action_next_chapter"
-                android:textColor="#FFFFFF" />
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp" />
         </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="0.5dp"
+            android:layout_marginHorizontal="6dp"
+            android:layout_marginVertical="8dp"
+            android:background="@color/archive_divider" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -176,23 +206,35 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <Button
+            <TextView
                 android:id="@+id/btn_prev_page"
-                style="@style/Widget.MaterialComponents.Button.TextButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
+                android:background="@drawable/bg_reader_btn_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
                 android:text="@string/action_prev_page"
-                android:textColor="#DDE3EA" />
+                android:textColor="@color/archive_text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
 
-            <Button
+            <TextView
                 android:id="@+id/btn_next_page"
-                style="@style/Widget.MaterialComponents.Button.TextButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
                 android:layout_weight="1"
+                android:background="@drawable/bg_reader_btn_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
                 android:text="@string/action_next_page"
-                android:textColor="#DDE3EA" />
+                android:textColor="@color/archive_accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

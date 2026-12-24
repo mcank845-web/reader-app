@@ -4,7 +4,7 @@
     android:id="@+id/pdf_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#26292E">
+    android:background="@color/archive_bg">
 
     <LinearLayout
         android:id="@+id/pdf_content_wrapper"
@@ -77,7 +77,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#1D2024"
+            android:background="#18181B"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="16dp"
@@ -88,14 +88,14 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:textColor="#B0B8C1"
+                android:textColor="@color/archive_text_secondary"
                 android:textSize="12sp" />
 
             <TextView
                 android:id="@+id/tv_pdf_page_indicator"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/archive_text_primary"
                 android:textSize="13sp" />
         </LinearLayout>
     </LinearLayout>
@@ -103,52 +103,78 @@
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/reader_toolbar"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
+        android:layout_height="52dp"
         android:layout_gravity="top"
-        android:background="#E6293241"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_reader_overlay_card"
+        android:elevation="8dp"
+        android:tag="floating"
         android:theme="@style/ThemeOverlay.ReaderApp.Toolbar"
-        android:elevation="6dp"
         android:visibility="gone"
         app:navigationIcon="@drawable/ic_back"
-        app:titleTextColor="#FFFFFF" />
+        app:titleTextColor="@color/archive_text_primary" />
 
     <LinearLayout
         android:id="@+id/reader_bottom_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#E6293241"
-        android:elevation="6dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="12dp"
+        android:background="@drawable/bg_reader_overlay_card"
+        android:elevation="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="12dp"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="10dp"
+        android:tag="floating"
         android:visibility="gone">
 
-        <Button
+        <TextView
             android:id="@+id/btn_prev_page"
-            style="@style/Widget.MaterialComponents.Button.TextButton"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginEnd="6dp"
             android:layout_weight="1"
+            android:background="@drawable/bg_reader_btn_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
             android:text="@string/action_prev_page"
-            android:textColor="#FFFFFF" />
+            android:textColor="@color/archive_text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
-        <Button
+        <TextView
             android:id="@+id/btn_jump_page"
-            style="@style/Widget.MaterialComponents.Button.TextButton"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
+            android:layout_height="38dp"
+            android:layout_marginHorizontal="4dp"
+            android:layout_weight="0.85"
+            android:background="@drawable/bg_reader_btn_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
             android:text="跳页"
-            android:textColor="#FFFFFF" />
+            android:textColor="@color/archive_text_secondary"
+            android:textSize="13sp" />
 
-        <Button
+        <TextView
             android:id="@+id/btn_next_page"
-            style="@style/Widget.MaterialComponents.Button.TextButton"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginStart="6dp"
             android:layout_weight="1"
+            android:background="@drawable/bg_reader_btn_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
             android:text="@string/action_next_page"
-            android:textColor="#FFFFFF" />
+            android:textColor="@color/archive_accent"
+            android:textSize="13sp"
+            android:textStyle="bold" />
     </LinearLayout>
 </FrameLayout>

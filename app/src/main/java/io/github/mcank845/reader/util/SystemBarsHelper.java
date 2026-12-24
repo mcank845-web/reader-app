@@ -99,10 +99,24 @@ public final class SystemBarsHelper {
         final int tTop = overlayToolbar.getPaddingTop();
         final int tRight = overlayToolbar.getPaddingRight();
         final int tHeight = overlayToolbar.getLayoutParams().height;
+        final ViewGroup.MarginLayoutParams tMlp =
+                overlayToolbar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams
+                        ? (ViewGroup.MarginLayoutParams) overlayToolbar.getLayoutParams() : null;
+        final int tBaseMarginTop = tMlp == null ? 0 : tMlp.topMargin;
+        final int tBaseMarginLeft = tMlp == null ? 0 : tMlp.leftMargin;
+        final int tBaseMarginRight = tMlp == null ? 0 : tMlp.rightMargin;
+        final boolean floatingTop = "floating".equals(overlayToolbar.getTag());
 
         final int bLeft = overlayBottomBar.getPaddingLeft();
         final int bBottom = overlayBottomBar.getPaddingBottom();
         final int bRight = overlayBottomBar.getPaddingRight();
+        final ViewGroup.MarginLayoutParams bMlp =
+                overlayBottomBar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams
+                        ? (ViewGroup.MarginLayoutParams) overlayBottomBar.getLayoutParams() : null;
+        final int bBaseMarginBottom = bMlp == null ? 0 : bMlp.bottomMargin;
+        final int bBaseMarginLeft = bMlp == null ? 0 : bMlp.leftMargin;
+        final int bBaseMarginRight = bMlp == null ? 0 : bMlp.rightMargin;
+        final boolean floatingBottom = "floating".equals(overlayBottomBar.getTag());
 
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
             Insets insets = windowInsets.getInsets(
@@ -113,22 +127,36 @@ public final class SystemBarsHelper {
                     cRight + insets.right,
                     cBottom + insets.bottom);
 
-            overlayToolbar.setPadding(
-                    tLeft + insets.left,
-                    tTop + insets.top,
-                    tRight + insets.right,
-                    overlayToolbar.getPaddingBottom());
-            if (tHeight > 0) {
-                ViewGroup.LayoutParams lp = overlayToolbar.getLayoutParams();
-                lp.height = tHeight + insets.top;
-                overlayToolbar.setLayoutParams(lp);
+            if (floatingTop && tMlp != null) {
+                tMlp.topMargin = tBaseMarginTop + insets.top;
+                tMlp.leftMargin = tBaseMarginLeft + insets.left;
+                tMlp.rightMargin = tBaseMarginRight + insets.right;
+                overlayToolbar.setLayoutParams(tMlp);
+            } else {
+                overlayToolbar.setPadding(
+                        tLeft + insets.left,
+                        tTop + insets.top,
+                        tRight + insets.right,
+                        overlayToolbar.getPaddingBottom());
+                if (tHeight > 0) {
+                    ViewGroup.LayoutParams lp = overlayToolbar.getLayoutParams();
+                    lp.height = tHeight + insets.top;
+                    overlayToolbar.setLayoutParams(lp);
+                }
             }
 
-            overlayBottomBar.setPadding(
-                    bLeft + insets.left,
-                    overlayBottomBar.getPaddingTop(),
-                    bRight + insets.right,
-                    bBottom + insets.bottom);
+            if (floatingBottom && bMlp != null) {
+                bMlp.bottomMargin = bBaseMarginBottom + insets.bottom;
+                bMlp.leftMargin = bBaseMarginLeft + insets.left;
+                bMlp.rightMargin = bBaseMarginRight + insets.right;
+                overlayBottomBar.setLayoutParams(bMlp);
+            } else {
+                overlayBottomBar.setPadding(
+                        bLeft + insets.left,
+                        overlayBottomBar.getPaddingTop(),
+                        bRight + insets.right,
+                        bBottom + insets.bottom);
+            }
             return windowInsets;
         });
         ViewCompat.requestApplyInsets(root);

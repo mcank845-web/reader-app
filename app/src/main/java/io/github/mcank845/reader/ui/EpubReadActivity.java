@@ -208,7 +208,8 @@ public class EpubReadActivity extends AppCompatActivity {
 
     private void updateSystemBarIcons() {
         boolean isNightPaper = AppPrefs.READER_NIGHT.equals(AppPrefs.getReaderTheme(this));
-        SystemBarsHelper.setSystemBarAppearance(this, overlaysVisible || isNightPaper, overlaysVisible || isNightPaper);
+        // Floating dark overlay pills sit inside the insets, so status/nav icons always match the paper theme.
+        SystemBarsHelper.setSystemBarAppearance(this, isNightPaper, isNightPaper);
     }
 
     private void openEpub() {
