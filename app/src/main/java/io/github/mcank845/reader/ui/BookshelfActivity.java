@@ -25,7 +25,9 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -35,6 +37,7 @@ import io.github.mcank845.reader.data.BookRecord;
 import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
 import io.github.mcank845.reader.util.SystemBarsHelper;
+import io.github.mcank845.reader.util.TomatoAutoImporter;
 
 public class BookshelfActivity extends AppCompatActivity implements BookshelfAdapter.Listener {
     private RecyclerView rvBooks;
@@ -91,6 +94,17 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
     protected void onResume() {
         super.onResume();
         refreshBooks();
+        // Auto-import any newly downloaded books from Tomato data directory.
+        executor.execute(() -> {
+            int added = TomatoAutoImporter.scanAndImport(getApplicationContext());
+            if (added > 0) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    refreshBooks();
+                    Toast.makeText(this, "已自动导入 " + added + " 本新下载的书籍", Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
     }
 
     @Override
@@ -162,7 +176,7 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
             int okCount = 0;
             int dupCount = 0;
             int failCount = 0;
-            String lastError = null;
+            Map<String, Integer> failReasons = new LinkedHashMap<>();
             for (Uri uri : uris) {
                 BookImporter.ImportResult res = BookImporter.importUri(getApplicationContext(), uri);
                 if (res.ok) {
@@ -171,13 +185,16 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
                     dupCount++;
                 } else {
                     failCount++;
-                    lastError = res.error;
+                    String reason = (res.error == null || res.error.trim().isEmpty())
+                            ? "未知错误" : res.error.trim();
+                    Integer prev = failReasons.get(reason);
+                    failReasons.put(reason, prev == null ? 1 : prev + 1);
                 }
             }
             final int fOk = okCount;
             final int fDup = dupCount;
             final int fFail = failCount;
-            final String fErr = lastError;
+            final String failSummary = formatImportFailureSummary(failReasons);
             runOnUiThread(() -> {
                 if (!isFinishing()) {
                     refreshBooks();
@@ -190,14 +207,37 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
                     if (fFail > 0) {
                         if (msg.length() > 0) msg.append("，");
                         msg.append("失败 ").append(fFail).append(" 本");
-                        if (fErr != null && !fErr.isEmpty()) {
-                            msg.append("（").append(fErr).append("）");
+                        if (!failSummary.isEmpty()) {
+                            msg.append("（").append(failSummary).append("）");
                         }
                     }
                     Toast.makeText(this, msg.length() > 0 ? msg.toString() : "未导入文件", Toast.LENGTH_LONG).show();
                 }
             });
         });
+    }
+
+    public static String formatImportFailureSummary(Map<String, Integer> failReasons) {
+        if (failReasons == null || failReasons.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        int shown = 0;
+        for (Map.Entry<String, Integer> entry : failReasons.entrySet()) {
+            if (shown >= 3) {
+                sb.append(" 等");
+                break;
+            }
+            if (shown > 0) {
+                sb.append("、");
+            }
+            sb.append(entry.getKey());
+            if (entry.getValue() != null && entry.getValue() > 1) {
+                sb.append(" ×").append(entry.getValue());
+            }
+            shown++;
+        }
+        return sb.toString();
     }
 
     private void refreshBooks() {

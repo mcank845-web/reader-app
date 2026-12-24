@@ -9,6 +9,7 @@ import android.provider.OpenableColumns;
 import android.util.Log;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -82,6 +83,45 @@ public final class BookImporter {
             return ImportResult.fail("仅支持 TXT / EPUB / PDF 文件");
         }
 
+        try (InputStream in = resolver.openInputStream(uri)) {
+            if (in == null) {
+                return ImportResult.fail("无法读取所选文件");
+            }
+            return importStream(context, in, format, displayName, uri.toString());
+        } catch (Throwable t) {
+            Log.w(TAG, "copy failed: " + t.getClass().getSimpleName());
+            return ImportResult.fail("复制文件失败");
+        }
+    }
+
+    /**
+     * Imports a local file (e.g. from Tomato download directory) using the same
+     * private copy, SHA-256 deduplication, and validation pipeline as SAF imports.
+     */
+    public static ImportResult importFile(Context context, File sourceFile, String displayName) {
+        if (sourceFile == null || !sourceFile.exists() || !sourceFile.isFile()) {
+            return ImportResult.fail("文件不存在");
+        }
+        String name = (displayName == null || displayName.isEmpty()) ? sourceFile.getName() : displayName;
+        String format = detectFormat(name, null);
+        if (format.isEmpty()) {
+            return ImportResult.fail("仅支持 TXT / EPUB / PDF 文件");
+        }
+        try (InputStream in = new FileInputStream(sourceFile)) {
+            return importStream(context, in, format, name, sourceFile.toURI().toString());
+        } catch (Throwable t) {
+            Log.w(TAG, "importFile failed: " + t.getClass().getSimpleName());
+            return ImportResult.fail("读取文件失败");
+        }
+    }
+
+    private static ImportResult importStream(
+            Context context,
+            InputStream in,
+            String format,
+            String displayName,
+            String sourceUri
+    ) {
         String dirId = UUID.randomUUID().toString();
         File bookDir = new File(new File(context.getFilesDir(), "book_cache"), dirId);
         if (!bookDir.exists() && !bookDir.mkdirs()) {
@@ -92,12 +132,7 @@ public final class BookImporter {
         String sha256;
         long totalBytes = 0;
 
-        try (InputStream in = resolver.openInputStream(uri);
-             OutputStream out = new FileOutputStream(targetFile)) {
-            if (in == null) {
-                deleteDir(bookDir);
-                return ImportResult.fail("无法读取所选文件");
-            }
+        try (OutputStream out = new FileOutputStream(targetFile)) {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] buf = new byte[16 * 1024];
             int n;
@@ -182,7 +217,7 @@ public final class BookImporter {
                 format,
                 targetFile.getAbsolutePath(),
                 coverPath,
-                uri.toString(),
+                sourceUri,
                 sha256,
                 totalBytes,
                 0,

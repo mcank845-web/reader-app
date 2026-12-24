@@ -38,6 +38,7 @@ import io.github.mcank845.reader.data.BookRecord;
 import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
 import io.github.mcank845.reader.util.EpubChapterRenderer;
+import io.github.mcank845.reader.util.SwipeTapHelper;
 import io.github.mcank845.reader.util.SystemBarsHelper;
 
 public class EpubReadActivity extends AppCompatActivity {
@@ -108,9 +109,36 @@ public class EpubReadActivity extends AppCompatActivity {
         toolbar.setTitle(bookRecord.title);
         toolbar.setNavigationOnClickListener(v -> finish());
 
-        findViewById(R.id.tap_prev).setOnClickListener(v -> onTapPrevZone());
-        findViewById(R.id.tap_next).setOnClickListener(v -> onTapNextZone());
-        findViewById(R.id.tap_center).setOnClickListener(v -> toggleOverlays());
+        SwipeTapHelper.attachAll(
+                findViewById(R.id.tap_prev),
+                findViewById(R.id.tap_center),
+                findViewById(R.id.tap_next),
+                new SwipeTapHelper.Callbacks() {
+                    @Override
+                    public void onTapPrev() {
+                        onTapPrevZone();
+                    }
+
+                    @Override
+                    public void onTapCenter() {
+                        toggleOverlays();
+                    }
+
+                    @Override
+                    public void onTapNext() {
+                        onTapNextZone();
+                    }
+
+                    @Override
+                    public void onSwipeNextPage() {
+                        turnNextPage();
+                    }
+
+                    @Override
+                    public void onSwipePrevPage() {
+                        turnPrevPage();
+                    }
+                });
         findViewById(R.id.btn_prev_chapter).setOnClickListener(v -> loadChapter(currentChapter - 1, 0, null));
         findViewById(R.id.btn_next_chapter).setOnClickListener(v -> loadChapter(currentChapter + 1, 0, null));
         findViewById(R.id.btn_prev_page).setOnClickListener(v -> turnPrevPage());

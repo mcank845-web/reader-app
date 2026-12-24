@@ -19,11 +19,14 @@ import java.io.File;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.data.AppPrefs;
 import io.github.mcank845.reader.ui.DownloadActivity;
+import io.github.mcank845.reader.util.TomatoAutoImporter;
 
 /**
  * Foreground service hosting TomatoNovelDownloader (arm64 Rust binary).
@@ -52,6 +55,7 @@ public class TomatoService extends Service {
     private final Object processLock = new Object();
     private Process process;
     private Thread drainThread;
+    private ScheduledExecutorService autoImportScheduler;
 
     public static boolean isRunning() {
         return sRunning;
@@ -101,6 +105,13 @@ public class TomatoService extends Service {
         } else {
             startForeground(NOTIF_ID, notif);
         }
+        autoImportScheduler = Executors.newSingleThreadScheduledExecutor();
+        autoImportScheduler.scheduleWithFixedDelay(() -> {
+            try {
+                TomatoAutoImporter.scanAndImport(getApplicationContext());
+            } catch (Throwable ignored) {
+            }
+        }, 10, 15, TimeUnit.SECONDS);
     }
 
     @Override
@@ -135,6 +146,10 @@ public class TomatoService extends Service {
 
     @Override
     public void onDestroy() {
+        if (autoImportScheduler != null) {
+            autoImportScheduler.shutdownNow();
+            autoImportScheduler = null;
+        }
         stopTomatoProcess();
         sRunning = false;
         super.onDestroy();

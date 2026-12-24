@@ -32,6 +32,7 @@ import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
 import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
+import io.github.mcank845.reader.util.SwipeTapHelper;
 import io.github.mcank845.reader.util.SystemBarsHelper;
 
 public class PdfReadActivity extends AppCompatActivity {
@@ -86,9 +87,36 @@ public class PdfReadActivity extends AppCompatActivity {
         toolbar.setTitle(bookRecord.title);
         toolbar.setNavigationOnClickListener(v -> finish());
 
-        findViewById(R.id.tap_prev).setOnClickListener(v -> onTapPrevZone());
-        findViewById(R.id.tap_next).setOnClickListener(v -> onTapNextZone());
-        findViewById(R.id.tap_center).setOnClickListener(v -> toggleOverlays());
+        SwipeTapHelper.attachAll(
+                findViewById(R.id.tap_prev),
+                findViewById(R.id.tap_center),
+                findViewById(R.id.tap_next),
+                new SwipeTapHelper.Callbacks() {
+                    @Override
+                    public void onTapPrev() {
+                        onTapPrevZone();
+                    }
+
+                    @Override
+                    public void onTapCenter() {
+                        toggleOverlays();
+                    }
+
+                    @Override
+                    public void onTapNext() {
+                        onTapNextZone();
+                    }
+
+                    @Override
+                    public void onSwipeNextPage() {
+                        turnNextPage();
+                    }
+
+                    @Override
+                    public void onSwipePrevPage() {
+                        turnPrevPage();
+                    }
+                });
         findViewById(R.id.btn_prev_page).setOnClickListener(v -> turnPrevPage());
         findViewById(R.id.btn_next_page).setOnClickListener(v -> turnNextPage());
         findViewById(R.id.btn_jump_page).setOnClickListener(v -> showJumpDialog());

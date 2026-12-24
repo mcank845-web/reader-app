@@ -2,6 +2,10 @@ plugins {
     id("com.android.application")
 }
 
+val devDebugEnabled: Boolean = providers.gradleProperty("devDebug").orNull == "true"
+val devDebugJavaDir = file("src/devDebug/java")
+val devDebugManifest = file("src/devDebug/AndroidManifest.xml")
+
 android {
     namespace = "io.github.mcank845.reader"
     compileSdk = 35
@@ -10,9 +14,18 @@ android {
         applicationId = "io.github.mcank845.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    sourceSets {
+        getByName("main") {
+            // Removable local debug module: only compiled when -PdevDebug=true AND dir exists.
+            if (devDebugEnabled && devDebugJavaDir.exists()) {
+                java.srcDir(devDebugJavaDir)
+            }
+        }
     }
 
     buildFeatures {
@@ -54,6 +67,14 @@ android {
 
     lint {
         abortOnError = false
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        if (devDebugEnabled && devDebugManifest.exists()) {
+            variant.sources.manifests.addStaticManifestFile("src/devDebug/AndroidManifest.xml")
+        }
     }
 }
 
