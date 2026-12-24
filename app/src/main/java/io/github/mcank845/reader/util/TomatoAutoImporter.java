@@ -124,7 +124,7 @@ public final class TomatoAutoImporter {
             if (seen.contains(sig)) {
                 continue;
             }
-            BookImporter.ImportResult res = BookImporter.importFile(ctx, f, name);
+            BookImporter.ImportResult res = importTomatoFile(ctx, f, name);
             if (res.ok) {
                 imported++;
             } else if (!res.duplicate) {
@@ -134,6 +134,28 @@ public final class TomatoAutoImporter {
             changed++;
         }
         return new int[]{imported, changed};
+    }
+
+    private static BookImporter.ImportResult importTomatoFile(Context ctx, File sourceFile, String displayName) {
+        String lower = displayName.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".epub")) {
+            File cleaned = new File(ctx.getCacheDir(), "tomato_clean_" + System.nanoTime() + ".epub");
+            try {
+                int removed = TomatoTocCleaner.stripInlineTocFromEpub(sourceFile, cleaned);
+                if (removed > 0) {
+                    Log.i(TAG, "stripped inline toc spine items=" + removed);
+                    return BookImporter.importFile(ctx, cleaned, displayName);
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "inline toc cleanup skipped: " + t.getClass().getSimpleName());
+            } finally {
+                if (cleaned.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    cleaned.delete();
+                }
+            }
+        }
+        return BookImporter.importFile(ctx, sourceFile, displayName);
     }
 
     private static Set<File> collectScanRoots(Context ctx) {
