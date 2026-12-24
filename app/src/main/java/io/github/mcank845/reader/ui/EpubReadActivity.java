@@ -38,6 +38,7 @@ import io.github.mcank845.reader.data.BookRecord;
 import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
 import io.github.mcank845.reader.util.EpubChapterRenderer;
+import io.github.mcank845.reader.util.SystemBarsHelper;
 
 public class EpubReadActivity extends AppCompatActivity {
     private static final class FlatTocItem {
@@ -80,6 +81,8 @@ public class EpubReadActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        boolean isNightPaper = AppPrefs.READER_NIGHT.equals(AppPrefs.getReaderTheme(this));
+        SystemBarsHelper.enableEdgeToEdge(this, isNightPaper, isNightPaper);
         setContentView(R.layout.activity_text_reader);
 
         db = BookDatabaseHelper.getInstance(this);
@@ -99,12 +102,14 @@ public class EpubReadActivity extends AppCompatActivity {
         progressBar = findViewById(R.id.progress_bar);
         toolbar = findViewById(R.id.reader_toolbar);
         bottomBar = findViewById(R.id.reader_bottom_bar);
+        SystemBarsHelper.applyReaderInsets(
+                root, findViewById(R.id.reader_content_wrapper), toolbar, bottomBar);
 
         toolbar.setTitle(bookRecord.title);
         toolbar.setNavigationOnClickListener(v -> finish());
 
-        findViewById(R.id.tap_prev).setOnClickListener(v -> turnPrevPage());
-        findViewById(R.id.tap_next).setOnClickListener(v -> turnNextPage());
+        findViewById(R.id.tap_prev).setOnClickListener(v -> onTapPrevZone());
+        findViewById(R.id.tap_next).setOnClickListener(v -> onTapNextZone());
         findViewById(R.id.tap_center).setOnClickListener(v -> toggleOverlays());
         findViewById(R.id.btn_prev_chapter).setOnClickListener(v -> loadChapter(currentChapter - 1, 0, null));
         findViewById(R.id.btn_next_chapter).setOnClickListener(v -> loadChapter(currentChapter + 1, 0, null));
@@ -168,6 +173,12 @@ public class EpubReadActivity extends AppCompatActivity {
         tvContent.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
         tvContent.setLineSpacing(0f, spacing);
         tvContent.setTypeface(AppPrefs.resolveTypeface(this));
+        updateSystemBarIcons();
+    }
+
+    private void updateSystemBarIcons() {
+        boolean isNightPaper = AppPrefs.READER_NIGHT.equals(AppPrefs.getReaderTheme(this));
+        SystemBarsHelper.setSystemBarAppearance(this, overlaysVisible || isNightPaper, overlaysVisible || isNightPaper);
     }
 
     private void openEpub() {
@@ -346,11 +357,23 @@ public class EpubReadActivity extends AppCompatActivity {
                 + (currentChapter + 1) + "/" + chapterCount + "章");
     }
 
-    private void turnNextPage() {
+    private void onTapNextZone() {
         if (overlaysVisible) {
             toggleOverlays();
             return;
         }
+        turnNextPage();
+    }
+
+    private void onTapPrevZone() {
+        if (overlaysVisible) {
+            toggleOverlays();
+            return;
+        }
+        turnPrevPage();
+    }
+
+    private void turnNextPage() {
         if (pages.isEmpty()) return;
         if (currentPage + 1 < pages.size()) {
             currentPage++;
@@ -362,10 +385,6 @@ public class EpubReadActivity extends AppCompatActivity {
     }
 
     private void turnPrevPage() {
-        if (overlaysVisible) {
-            toggleOverlays();
-            return;
-        }
         if (pages.isEmpty()) return;
         if (currentPage > 0) {
             currentPage--;
@@ -383,6 +402,7 @@ public class EpubReadActivity extends AppCompatActivity {
         int vis = overlaysVisible ? View.VISIBLE : View.GONE;
         toolbar.setVisibility(vis);
         bottomBar.setVisibility(vis);
+        updateSystemBarIcons();
     }
 
     private void showTocDialog() {

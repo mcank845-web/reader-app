@@ -8,7 +8,8 @@
         <item name="colorOnSecondary">#FFFFFF</item>
         <item name="android:colorBackground">@color/surface_bg</item>
         <item name="colorSurface">@color/card_bg</item>
-        <item name="android:statusBarColor">@color/primary</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 

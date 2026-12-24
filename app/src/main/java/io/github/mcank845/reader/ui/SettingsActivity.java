@@ -1,7 +1,9 @@
 package io.github.mcank845.reader.ui;
 
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.EditText;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -18,15 +20,22 @@ import java.util.Locale;
 
 import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.data.AppPrefs;
+import io.github.mcank845.reader.util.SystemBarsHelper;
 
 public class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        boolean isNight = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        SystemBarsHelper.enableEdgeToEdge(this, true, isNight);
         setContentView(R.layout.activity_settings);
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         toolbar.setNavigationOnClickListener(v -> finish());
+        View root = findViewById(R.id.root);
+        View scroll = findViewById(R.id.scroll_view);
+        SystemBarsHelper.applyStandardInsets(root, toolbar, scroll);
 
         // App theme
         RadioGroup rgTheme = findViewById(R.id.rg_theme);

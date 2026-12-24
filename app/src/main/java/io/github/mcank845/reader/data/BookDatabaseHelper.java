@@ -125,11 +125,9 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
-    public synchronized List<BookRecord> listBooks(String sortMode) {
+    public synchronized List<BookRecord> listBooks() {
         SQLiteDatabase db = getReadableDatabase();
-        String orderBy = SORT_TITLE.equals(sortMode)
-                ? COL_TITLE + " COLLATE NOCASE ASC, " + COL_ADDED_AT + " DESC"
-                : COL_LAST_READ_AT + " DESC, " + COL_ADDED_AT + " DESC";
+        String orderBy = COL_LAST_READ_AT + " DESC, " + COL_ADDED_AT + " DESC";
         List<BookRecord> result = new ArrayList<>();
         try (Cursor c = db.query(TABLE_BOOKS, null, null, null, null, null, orderBy)) {
             while (c.moveToNext()) {
@@ -137,6 +135,27 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
             }
         }
         return result;
+    }
+
+    public synchronized List<BookRecord> listBooks(String sortMode) {
+        // Requirement change (1.0.2): title sort removed; always order by most recently read.
+        return listBooks();
+    }
+
+    public synchronized boolean existsByTitleExcludingId(String title, long excludeId) {
+        if (title == null) {
+            return false;
+        }
+        String trimmed = title.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT 1 FROM " + TABLE_BOOKS + " WHERE TRIM(" + COL_TITLE + ") = ? COLLATE NOCASE AND " + COL_ID + " != ? LIMIT 1",
+                new String[]{trimmed, String.valueOf(excludeId)})) {
+            return c.moveToFirst();
+        }
     }
 
     public synchronized void updateProgress(long id, int chapter, int offset, String label) {

@@ -1,0 +1,136 @@
+package io.github.mcank845.reader.util;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+
+/**
+ * Edge-to-edge system bar & display cutout inset helper for Android 15+ (targetSdk 35)
+ * and Android 16/17 devices. Prevents toolbars, content, and bottom controls from
+ * overlapping the status bar, punch-hole camera cutout, or gesture navigation bar.
+ */
+public final class SystemBarsHelper {
+    private SystemBarsHelper() {
+    }
+
+    /**
+     * Enables edge-to-edge drawing and sets transparent system bar backgrounds.
+     */
+    public static void enableEdgeToEdge(Activity activity, boolean lightStatusBarIcons, boolean lightNavBarIcons) {
+        Window window = activity.getWindow();
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        setSystemBarAppearance(activity, lightStatusBarIcons, lightNavBarIcons);
+    }
+
+    public static void setSystemBarAppearance(Activity activity, boolean lightStatusBarIcons, boolean lightNavBarIcons) {
+        Window window = activity.getWindow();
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+        if (controller != null) {
+            // Note: API flag "lightStatusBars" means DARK icons on a LIGHT background.
+            controller.setAppearanceLightStatusBars(!lightStatusBarIcons);
+            controller.setAppearanceLightNavigationBars(!lightNavBarIcons);
+        }
+    }
+
+    /**
+     * For standard screens with a colored top toolbar and a bottom area (nav bar / scroll content).
+     * Expands toolbar height/top-padding by systemBars.top + cutout.top so toolbar background
+     * fills behind the status bar cleanly while title & icons sit below it.
+     */
+    public static void applyStandardInsets(View root, View toolbar, View bottomTarget) {
+        final int toolbarBaseTop = toolbar == null ? 0 : toolbar.getPaddingTop();
+        final int toolbarBaseLeft = toolbar == null ? 0 : toolbar.getPaddingLeft();
+        final int toolbarBaseRight = toolbar == null ? 0 : toolbar.getPaddingRight();
+        final int toolbarBaseHeight = toolbar == null ? 0 : toolbar.getLayoutParams().height;
+
+        final int bottomBaseBottom = bottomTarget == null ? 0 : bottomTarget.getPaddingBottom();
+        final int bottomBaseLeft = bottomTarget == null ? 0 : bottomTarget.getPaddingLeft();
+        final int bottomBaseRight = bottomTarget == null ? 0 : bottomTarget.getPaddingRight();
+
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
+            Insets insets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            if (toolbar != null) {
+                toolbar.setPadding(
+                        toolbarBaseLeft + insets.left,
+                        toolbarBaseTop + insets.top,
+                        toolbarBaseRight + insets.right,
+                        toolbar.getPaddingBottom());
+                if (toolbarBaseHeight > 0) {
+                    ViewGroup.LayoutParams lp = toolbar.getLayoutParams();
+                    lp.height = toolbarBaseHeight + insets.top;
+                    toolbar.setLayoutParams(lp);
+                }
+            }
+            if (bottomTarget != null) {
+                bottomTarget.setPadding(
+                        bottomBaseLeft + insets.left,
+                        bottomTarget.getPaddingTop(),
+                        bottomBaseRight + insets.right,
+                        bottomBaseBottom + insets.bottom);
+            }
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(root);
+    }
+
+    /**
+     * For reader screens with full-bleed content background and overlay top/bottom bars.
+     * Pads the content wrapper away from system bars/cutouts AND pads the overlay toolbar
+     * and bottom control bar so interactive buttons never hide under system chrome.
+     */
+    public static void applyReaderInsets(View root, View contentWrapper, View overlayToolbar, View overlayBottomBar) {
+        final int cLeft = contentWrapper.getPaddingLeft();
+        final int cTop = contentWrapper.getPaddingTop();
+        final int cRight = contentWrapper.getPaddingRight();
+        final int cBottom = contentWrapper.getPaddingBottom();
+
+        final int tLeft = overlayToolbar.getPaddingLeft();
+        final int tTop = overlayToolbar.getPaddingTop();
+        final int tRight = overlayToolbar.getPaddingRight();
+        final int tHeight = overlayToolbar.getLayoutParams().height;
+
+        final int bLeft = overlayBottomBar.getPaddingLeft();
+        final int bBottom = overlayBottomBar.getPaddingBottom();
+        final int bRight = overlayBottomBar.getPaddingRight();
+
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
+            Insets insets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            contentWrapper.setPadding(
+                    cLeft + insets.left,
+                    cTop + insets.top,
+                    cRight + insets.right,
+                    cBottom + insets.bottom);
+
+            overlayToolbar.setPadding(
+                    tLeft + insets.left,
+                    tTop + insets.top,
+                    tRight + insets.right,
+                    overlayToolbar.getPaddingBottom());
+            if (tHeight > 0) {
+                ViewGroup.LayoutParams lp = overlayToolbar.getLayoutParams();
+                lp.height = tHeight + insets.top;
+                overlayToolbar.setLayoutParams(lp);
+            }
+
+            overlayBottomBar.setPadding(
+                    bLeft + insets.left,
+                    overlayBottomBar.getPaddingTop(),
+                    bRight + insets.right,
+                    bBottom + insets.bottom);
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(root);
+    }
+}

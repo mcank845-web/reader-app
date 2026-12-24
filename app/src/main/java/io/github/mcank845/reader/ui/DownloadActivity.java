@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.service.TomatoService;
+import io.github.mcank845.reader.util.SystemBarsHelper;
 
 /**
  * Hosts the Tomato local Web UI (http://127.0.0.1:18423/).
@@ -59,12 +60,19 @@ public class DownloadActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        boolean isNight = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        SystemBarsHelper.enableEdgeToEdge(this, true, isNight);
         setContentView(R.layout.activity_download);
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         toolbar.setNavigationOnClickListener(v -> finish());
         toolbar.inflateMenu(R.menu.menu_download);
         toolbar.setOnMenuItemClickListener(this::onMenuItemClick);
+        SystemBarsHelper.applyStandardInsets(
+                findViewById(R.id.root),
+                toolbar,
+                findViewById(R.id.content_host));
 
         tvStatus = findViewById(R.id.tv_status);
         webView = findViewById(R.id.web_view);

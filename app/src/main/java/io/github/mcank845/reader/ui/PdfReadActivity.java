@@ -32,6 +32,7 @@ import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
 import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
+import io.github.mcank845.reader.util.SystemBarsHelper;
 
 public class PdfReadActivity extends AppCompatActivity {
     private FrameLayout pdfCanvas;
@@ -56,6 +57,7 @@ public class PdfReadActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        SystemBarsHelper.enableEdgeToEdge(this, true, true);
         setContentView(R.layout.activity_pdf_reader);
 
         db = BookDatabaseHelper.getInstance(this);
@@ -75,12 +77,17 @@ public class PdfReadActivity extends AppCompatActivity {
         tvPageIndicator = findViewById(R.id.tv_pdf_page_indicator);
         toolbar = findViewById(R.id.reader_toolbar);
         bottomBar = findViewById(R.id.reader_bottom_bar);
+        SystemBarsHelper.applyReaderInsets(
+                findViewById(R.id.pdf_root),
+                findViewById(R.id.pdf_content_wrapper),
+                toolbar,
+                bottomBar);
 
         toolbar.setTitle(bookRecord.title);
         toolbar.setNavigationOnClickListener(v -> finish());
 
-        findViewById(R.id.tap_prev).setOnClickListener(v -> turnPrevPage());
-        findViewById(R.id.tap_next).setOnClickListener(v -> turnNextPage());
+        findViewById(R.id.tap_prev).setOnClickListener(v -> onTapPrevZone());
+        findViewById(R.id.tap_next).setOnClickListener(v -> onTapNextZone());
         findViewById(R.id.tap_center).setOnClickListener(v -> toggleOverlays());
         findViewById(R.id.btn_prev_page).setOnClickListener(v -> turnPrevPage());
         findViewById(R.id.btn_next_page).setOnClickListener(v -> turnNextPage());
@@ -212,11 +219,23 @@ public class PdfReadActivity extends AppCompatActivity {
         });
     }
 
-    private void turnNextPage() {
+    private void onTapNextZone() {
         if (overlaysVisible) {
             toggleOverlays();
             return;
         }
+        turnNextPage();
+    }
+
+    private void onTapPrevZone() {
+        if (overlaysVisible) {
+            toggleOverlays();
+            return;
+        }
+        turnPrevPage();
+    }
+
+    private void turnNextPage() {
         if (pageCount == 0) return;
         if (currentPage + 1 < pageCount) {
             renderPage(currentPage + 1);
@@ -226,10 +245,6 @@ public class PdfReadActivity extends AppCompatActivity {
     }
 
     private void turnPrevPage() {
-        if (overlaysVisible) {
-            toggleOverlays();
-            return;
-        }
         if (pageCount == 0) return;
         if (currentPage > 0) {
             renderPage(currentPage - 1);

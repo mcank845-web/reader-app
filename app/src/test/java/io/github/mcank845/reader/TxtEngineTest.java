@@ -52,4 +52,32 @@ public class TxtEngineTest {
         String first = TxtEngine.readChapter(idx, 0);
         assertTrue(first.contains("没有章节标题"));
     }
+
+    @Test
+    public void indexesAndReads12MbSampleQuickly() throws Exception {
+        File sample = new File(
+                "C:\\Users\\hystars\\.gemini\\antigravity\\brain\\4e3ef108-4737-41a4-87a5-035db9e08305\\scratch\\rework102\\阅读器-1.0.2-回炉单-20261223\\样例\\大文件测试-12MB.txt");
+        if (!sample.exists()) {
+            // Skip cleanly when run from another machine without the rework fixture path.
+            return;
+        }
+        long t0 = System.currentTimeMillis();
+        TxtEngine.Index idx = TxtEngine.indexFile(sample);
+        long indexMs = System.currentTimeMillis() - t0;
+
+        long t1 = System.currentTimeMillis();
+        String ch0 = TxtEngine.readChapter(idx, 0);
+        String chMid = TxtEngine.readChapter(idx, idx.chapters.size() / 2);
+        String chLast = TxtEngine.readChapter(idx, idx.chapters.size() - 1);
+        long readMs = System.currentTimeMillis() - t1;
+
+        System.out.println("12MB TXT indexMs=" + indexMs + "ms, readMs=" + readMs
+                + "ms, chapters=" + idx.chapters.size() + ", charset=" + idx.charset.name()
+                + ", totalChars=" + idx.totalChars);
+        assertTrue("expected >= 7000 chapters, got " + idx.chapters.size(), idx.chapters.size() >= 7000);
+        assertTrue(ch0.length() > 0);
+        assertTrue(chMid.length() > 0);
+        assertTrue(chLast.length() > 0);
+        assertTrue("indexing too slow: " + indexMs + "ms", indexMs < 5000);
+    }
 }

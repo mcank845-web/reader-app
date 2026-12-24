@@ -69,42 +69,47 @@ public final class TxtEngine {
         long pos = 0;
 
         try (BufferedReader reader = openReader(file, info.charset, info.skipBytes)) {
-            char[] lineBuf = new char[4096];
+            char[] chunk = new char[64 * 1024];
+            char[] lineBuf = new char[256];
             int lineLen = 0;
-            int ch;
             long lineStart = 0;
-            while ((ch = reader.read()) != -1) {
-                if (ch == '\n') {
-                    String line = new String(lineBuf, 0, lineLen);
-                    String trimmed = line.trim();
-                    if (isChapterHeading(trimmed)) {
-                        if (!headings.isEmpty()) {
-                            Chapter prev = headings.get(headings.size() - 1);
-                            headings.set(headings.size() - 1, new Chapter(prev.title, prev.startChar, lineStart));
-                        } else if (lineStart > 0) {
-                            headings.add(new Chapter("开头", 0, lineStart));
+            int read;
+            while ((read = reader.read(chunk)) != -1) {
+                for (int i = 0; i < read; i++) {
+                    char ch = chunk[i];
+                    if (ch == '\n') {
+                        if (lineLen > 0) {
+                            String trimmed = trimSlice(lineBuf, lineLen);
+                            if (mightBeChapterHeading(trimmed) && isChapterHeading(trimmed)) {
+                                if (!headings.isEmpty()) {
+                                    Chapter prev = headings.get(headings.size() - 1);
+                                    headings.set(headings.size() - 1, new Chapter(prev.title, prev.startChar, lineStart));
+                                } else if (lineStart > 0) {
+                                    headings.add(new Chapter("开头", 0, lineStart));
+                                }
+                                headings.add(new Chapter(trimmed, lineStart, -1));
+                            }
                         }
-                        headings.add(new Chapter(trimmed, lineStart, -1));
-                    }
-                    pos++;
-                    lineStart = pos;
-                    lineLen = 0;
-                } else {
-                    if (ch != '\r' && lineLen < MAX_HEADING_LEN + 16) {
-                        if (lineLen >= lineBuf.length) {
-                            char[] grown = new char[lineBuf.length * 2];
-                            System.arraycopy(lineBuf, 0, grown, 0, lineBuf.length);
-                            lineBuf = grown;
+                        pos++;
+                        lineStart = pos;
+                        lineLen = 0;
+                    } else {
+                        if (ch != '\r' && lineLen < MAX_HEADING_LEN + 16) {
+                            if (lineLen >= lineBuf.length) {
+                                char[] grown = new char[lineBuf.length * 2];
+                                System.arraycopy(lineBuf, 0, grown, 0, lineBuf.length);
+                                lineBuf = grown;
+                            }
+                            lineBuf[lineLen++] = ch;
                         }
-                        lineBuf[lineLen++] = (char) ch;
+                        pos++;
                     }
-                    pos++;
                 }
             }
             // Handle final line without trailing newline
             if (lineLen > 0) {
-                String trimmed = new String(lineBuf, 0, lineLen).trim();
-                if (isChapterHeading(trimmed)) {
+                String trimmed = trimSlice(lineBuf, lineLen);
+                if (mightBeChapterHeading(trimmed) && isChapterHeading(trimmed)) {
                     if (!headings.isEmpty()) {
                         Chapter prev = headings.get(headings.size() - 1);
                         headings.set(headings.size() - 1, new Chapter(prev.title, prev.startChar, lineStart));
@@ -173,6 +178,24 @@ public final class TxtEngine {
             }
             return sb.toString().replace("\r\n", "\n").replace("\r", "\n");
         }
+    }
+
+    private static String trimSlice(char[] buf, int len) {
+        int start = 0;
+        while (start < len && buf[start] <= ' ') start++;
+        int end = len;
+        while (end > start && buf[end - 1] <= ' ') end--;
+        if (start >= end) return "";
+        return new String(buf, start, end - start);
+    }
+
+    private static boolean mightBeChapterHeading(String trimmed) {
+        if (trimmed.isEmpty() || trimmed.length() > MAX_HEADING_LEN) {
+            return false;
+        }
+        char c = trimmed.charAt(0);
+        return c == '第' || c == '序' || c == '楔' || c == '前' || c == '引'
+                || c == '尾' || c == '后' || c == '番' || c == 'C' || c == 'c';
     }
 
     private static boolean isChapterHeading(String trimmed) {

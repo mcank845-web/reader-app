@@ -30,11 +30,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import io.github.mcank845.reader.R;
-import io.github.mcank845.reader.data.AppPrefs;
 import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
 import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
+import io.github.mcank845.reader.util.SystemBarsHelper;
 
 public class BookshelfActivity extends AppCompatActivity implements BookshelfAdapter.Listener {
     private RecyclerView rvBooks;
@@ -57,6 +57,9 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        boolean isNight = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        SystemBarsHelper.enableEdgeToEdge(this, true, isNight);
         setContentView(R.layout.activity_bookshelf);
 
         db = BookDatabaseHelper.getInstance(this);
@@ -64,6 +67,10 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         toolbar.inflateMenu(R.menu.menu_bookshelf);
         toolbar.setOnMenuItemClickListener(this::onToolbarMenuClick);
+
+        View root = findViewById(R.id.root);
+        View bottomNav = findViewById(R.id.bottom_nav);
+        SystemBarsHelper.applyStandardInsets(root, toolbar, bottomNav);
 
         rvBooks = findViewById(R.id.rv_books);
         emptyState = findViewById(R.id.empty_state);
@@ -99,9 +106,6 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
             return true;
         } else if (id == R.id.menu_download) {
             openDownload();
-            return true;
-        } else if (id == R.id.menu_sort) {
-            showSortDialog();
             return true;
         } else if (id == R.id.menu_settings) {
             startActivity(new Intent(this, SettingsActivity.class));
@@ -197,9 +201,8 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
     }
 
     private void refreshBooks() {
-        String sort = AppPrefs.getSortMode(this);
         executor.execute(() -> {
-            List<BookRecord> list = db.listBooks(sort);
+            List<BookRecord> list = db.listBooks();
             runOnUiThread(() -> {
                 if (isFinishing()) return;
                 adapter.submitList(list);
@@ -212,22 +215,6 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
                 }
             });
         });
-    }
-
-    private void showSortDialog() {
-        String[] options = new String[]{getString(R.string.sort_recent), getString(R.string.sort_title)};
-        String current = AppPrefs.getSortMode(this);
-        int checked = BookDatabaseHelper.SORT_TITLE.equals(current) ? 1 : 0;
-        new AlertDialog.Builder(this)
-                .setTitle("书架排序")
-                .setSingleChoiceItems(options, checked, (dialog, which) -> {
-                    String mode = which == 1 ? BookDatabaseHelper.SORT_TITLE : BookDatabaseHelper.SORT_RECENT;
-                    AppPrefs.setSortMode(this, mode);
-                    dialog.dismiss();
-                    refreshBooks();
-                })
-                .setNegativeButton("取消", null)
-                .show();
     }
 
     @Override
@@ -266,20 +253,43 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
         int pad = (int) (20 * getResources().getDisplayMetrics().density);
         input.setPadding(pad, pad / 2, pad, pad / 2);
 
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("修改书名")
                 .setView(input)
-                .setPositiveButton("保存", (d, w) -> {
-                    String name = input.getText().toString().trim();
-                    if (!name.isEmpty()) {
-                        executor.execute(() -> {
-                            db.renameBook(book.id, name);
-                            runOnUiThread(this::refreshBooks);
-                        });
-                    }
-                })
+                .setPositiveButton("保存", null)
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String name = input.getText().toString().trim();
+            if (name.isEmpty()) {
+                input.setError("书名不能为空");
+                return;
+            }
+            // Keeping the same name for the same book is allowed.
+            if (name.equals(book.title.trim())) {
+                dialog.dismiss();
+                return;
+            }
+            executor.execute(() -> {
+                boolean conflict = db.existsByTitleExcludingId(name, book.id);
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    if (conflict) {
+                        input.setError("已有同名书籍");
+                        Toast.makeText(this, "已有同名书籍", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    executor.execute(() -> {
+                        db.renameBook(book.id, name);
+                        runOnUiThread(() -> {
+                            dialog.dismiss();
+                            refreshBooks();
+                        });
+                    });
+                });
+            });
+        }));
+        dialog.show();
     }
 
     private void showDeleteDialog(BookRecord book) {
