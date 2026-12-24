@@ -75,6 +75,8 @@ public class EpubReadActivity extends AppCompatActivity {
 
     private EpubChapterRenderer.RenderedChapter rendered;
     private List<Page> pages = Collections.emptyList();
+    private List<TocNode> rawToc = Collections.emptyList();
+    private java.util.Map<String, String> spanVolumeTitles = Collections.emptyMap();
     private List<FlatTocItem> flatToc = Collections.emptyList();
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -213,10 +215,14 @@ public class EpubReadActivity extends AppCompatActivity {
         progressBar.setVisibility(View.VISIBLE);
         executor.execute(() -> {
             try {
-                EpubBook opened = EpubKit.open(new File(bookRecord.filePath));
+                File epubFile = new File(bookRecord.filePath);
+                EpubBook opened = EpubKit.open(epubFile);
                 int count = opened.getChapterCount();
+                List<TocNode> tocTree = opened.getToc();
+                java.util.Map<String, String> spanVols =
+                        io.github.mcank845.reader.util.EpubTocVolumeHelper.readEpub3SpanVolumeTitles(epubFile);
                 List<FlatTocItem> tocItems = new ArrayList<>();
-                flattenToc(opened.getToc(), 0, tocItems);
+                flattenToc(tocTree, 0, tocItems);
                 if (tocItems.isEmpty()) {
                     for (int i = 0; i < count; i++) {
                         ChapterRef ch = opened.getChapter(i);
@@ -225,12 +231,18 @@ public class EpubReadActivity extends AppCompatActivity {
                 }
                 int startCh = Math.max(0, Math.min(currentChapter, Math.max(0, count - 1)));
                 runOnUiThread(() -> {
-                    if (isFinishing()) {
-                        executor.execute(opened::close);
+                    if (isFinishing() || isDestroyed()) {
+                        try {
+                            executor.execute(opened::close);
+                        } catch (Throwable ignored) {
+                            new Thread(opened::close, "epub-close").start();
+                        }
                         return;
                     }
                     epubBook = opened;
                     chapterCount = count;
+                    rawToc = tocTree == null ? Collections.emptyList() : tocTree;
+                    spanVolumeTitles = spanVols;
                     flatToc = tocItems;
                     tvFooterLeft.setText("EPUB");
                     if (count == 0) {
@@ -434,37 +446,100 @@ public class EpubReadActivity extends AppCompatActivity {
     }
 
     private void showTocDialog() {
-        if (flatToc.isEmpty()) {
+        List<TocBottomSheetDialog.Section> sections = buildTocSections();
+        if (sections.isEmpty()) {
             Toast.makeText(this, "本书无目录", Toast.LENGTH_SHORT).show();
             return;
         }
-        String[] labels = new String[flatToc.size()];
-        int checked = -1;
-        for (int i = 0; i < flatToc.size(); i++) {
-            FlatTocItem item = flatToc.get(i);
-            labels[i] = item.displayTitle;
-            if (checked < 0 && item.chapterIndex == currentChapter) {
-                checked = i;
+        TocBottomSheetDialog.show(this, sections, entry -> {
+            if (overlaysVisible) toggleOverlays();
+            if (entry.chapterIndex < 0 || entry.chapterIndex >= chapterCount) {
+                Toast.makeText(this, "该目录项无对应正文", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (entry.chapterIndex == currentChapter && rendered != null) {
+                paginateRendered(0, entry.anchor);
+            } else {
+                loadChapter(entry.chapterIndex, 0, entry.anchor);
+            }
+        });
+    }
+
+    private List<TocBottomSheetDialog.Section> buildTocSections() {
+        List<TocBottomSheetDialog.Section> sections = new ArrayList<>();
+        boolean hasNestedVolumes = false;
+        for (TocNode node : rawToc) {
+            if (node.getChildren() != null && !node.getChildren().isEmpty()) {
+                hasNestedVolumes = true;
+                break;
             }
         }
-        new AlertDialog.Builder(this)
-                .setTitle("目录")
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    d.dismiss();
-                    if (overlaysVisible) toggleOverlays();
-                    FlatTocItem item = flatToc.get(which);
-                    if (item.chapterIndex < 0 || item.chapterIndex >= chapterCount) {
-                        Toast.makeText(this, "该目录项无对应正文", Toast.LENGTH_SHORT).show();
-                        return;
+        int seq = 1;
+        if (hasNestedVolumes) {
+            List<TocBottomSheetDialog.Entry> loose = new ArrayList<>();
+            for (TocNode node : rawToc) {
+                List<TocNode> children = node.getChildren();
+                if (children != null && !children.isEmpty()) {
+                    if (!loose.isEmpty()) {
+                        sections.add(new TocBottomSheetDialog.Section(null, loose, true));
+                        loose = new ArrayList<>();
                     }
-                    if (item.chapterIndex == currentChapter && rendered != null) {
-                        paginateRendered(0, item.anchor);
-                    } else {
-                        loadChapter(item.chapterIndex, 0, item.anchor);
+                    List<TocBottomSheetDialog.Entry> volEntries = new ArrayList<>();
+                    boolean containsCurrent = false;
+                    // Flatten deeper descendants inside this collapsible volume.
+                    seq = collectTocEntries(children, volEntries, seq);
+                    for (TocBottomSheetDialog.Entry e : volEntries) {
+                        if (e.isCurrent) {
+                            containsCurrent = true;
+                            break;
+                        }
                     }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+                    String volTitle = node.getTitle() == null ? "卷" : node.getTitle().trim();
+                    if (!volEntries.isEmpty() && volTitle.equals(volEntries.get(0).title)) {
+                        String fixed = spanVolumeTitles.get(volTitle);
+                        if (fixed != null && !fixed.isEmpty()) {
+                            volTitle = fixed;
+                        }
+                    }
+                    sections.add(new TocBottomSheetDialog.Section(volTitle, volEntries, containsCurrent || sections.isEmpty()));
+                } else {
+                    String title = node.getTitle() == null ? "" : node.getTitle().trim();
+                    loose.add(new TocBottomSheetDialog.Entry(
+                            seq++, title, node.getChapterIndex(), node.getAnchor(),
+                            node.getChapterIndex() == currentChapter));
+                }
+            }
+            if (!loose.isEmpty()) {
+                sections.add(new TocBottomSheetDialog.Section(null, loose, true));
+            }
+        } else if (!flatToc.isEmpty()) {
+            List<TocBottomSheetDialog.Entry> entries = new ArrayList<>(flatToc.size());
+            boolean markedCurrent = false;
+            for (FlatTocItem item : flatToc) {
+                boolean isCur = !markedCurrent && item.chapterIndex == currentChapter;
+                if (isCur) markedCurrent = true;
+                entries.add(new TocBottomSheetDialog.Entry(
+                        seq++, item.displayTitle, item.chapterIndex, item.anchor, isCur));
+            }
+            sections.add(new TocBottomSheetDialog.Section(null, entries, true));
+        }
+        return sections;
+    }
+
+    private int collectTocEntries(List<TocNode> nodes, List<TocBottomSheetDialog.Entry> out, int seq) {
+        if (nodes == null) return seq;
+        for (TocNode n : nodes) {
+            String title = n.getTitle() == null ? "" : n.getTitle().trim();
+            if (n.getChapterIndex() >= 0 || (n.getChildren() == null || n.getChildren().isEmpty())) {
+                out.add(new TocBottomSheetDialog.Entry(
+                        seq++, title, n.getChapterIndex(), n.getAnchor(),
+                        n.getChapterIndex() == currentChapter));
+            }
+            if (n.getChildren() != null && !n.getChildren().isEmpty()) {
+                seq = collectTocEntries(n.getChildren(), out, seq);
+            }
+        }
+        return seq;
     }
 
     private int currentOffset() {

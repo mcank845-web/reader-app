@@ -217,6 +217,7 @@ public final class BookImporter {
                 format,
                 targetFile.getAbsolutePath(),
                 coverPath,
+                coverPath,
                 sourceUri,
                 sha256,
                 totalBytes,
@@ -224,7 +225,8 @@ public final class BookImporter {
                 0,
                 progressLabel,
                 0,
-                now
+                now,
+                null
         );
         long id = db.insertBook(draft);
         if (id < 0) {
@@ -233,6 +235,13 @@ public final class BookImporter {
         }
         Log.i(TAG, "imported format=" + format + " bytes=" + totalBytes);
         return ImportResult.success(db.getById(id));
+    }
+
+    public static void deleteBookFiles(Context context, BookRecord book) {
+        if (context != null && book != null) {
+            CoverManager.deleteAllForBook(context, book.id);
+        }
+        deleteBookFiles(book);
     }
 
     public static void deleteBookFiles(BookRecord book) {

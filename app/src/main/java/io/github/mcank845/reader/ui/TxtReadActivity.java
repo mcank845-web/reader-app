@@ -327,19 +327,22 @@ public class TxtReadActivity extends AppCompatActivity {
         if (index == null || index.chapters.isEmpty()) {
             return;
         }
-        String[] titles = new String[index.chapters.size()];
+        java.util.List<TocBottomSheetDialog.Entry> entries = new java.util.ArrayList<>(index.chapters.size());
         for (int i = 0; i < index.chapters.size(); i++) {
-            titles[i] = index.chapters.get(i).title;
+            entries.add(new TocBottomSheetDialog.Entry(
+                    i + 1,
+                    index.chapters.get(i).title,
+                    i,
+                    null,
+                    i == currentChapter));
         }
-        new AlertDialog.Builder(this)
-                .setTitle("目录（共 " + titles.length + " 章）")
-                .setSingleChoiceItems(titles, currentChapter, (d, which) -> {
-                    d.dismiss();
-                    if (overlaysVisible) toggleOverlays();
-                    jumpChapter(which, 0);
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+        // TXT has no nested volume tree -> pass null volumeTitle (no volume header).
+        java.util.List<TocBottomSheetDialog.Section> sections =
+                java.util.Collections.singletonList(new TocBottomSheetDialog.Section(null, entries, true));
+        TocBottomSheetDialog.show(this, sections, entry -> {
+            if (overlaysVisible) toggleOverlays();
+            jumpChapter(entry.chapterIndex, 0);
+        });
     }
 
     private int currentOffset() {

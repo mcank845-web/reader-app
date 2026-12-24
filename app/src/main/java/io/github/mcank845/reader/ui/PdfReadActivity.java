@@ -168,8 +168,12 @@ public class PdfReadActivity extends AppCompatActivity {
                 int count = opened.getPageCount();
                 int start = Math.max(0, Math.min(currentPage, Math.max(0, count - 1)));
                 runOnUiThread(() -> {
-                    if (isFinishing()) {
-                        pdfThread.execute(opened::close);
+                    if (isFinishing() || isDestroyed()) {
+                        try {
+                            pdfThread.execute(opened::close);
+                        } catch (Throwable ignored) {
+                            new Thread(opened::close, "pdf-close").start();
+                        }
                         return;
                     }
                     pdfBook = opened;

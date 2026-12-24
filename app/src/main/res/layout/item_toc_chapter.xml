@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/toc_chapter_row"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:minHeight="48dp"
+    android:orientation="horizontal"
+    android:paddingEnd="18dp">
+
+    <!-- Left accent bar shown on current chapter -->
+    <View
+        android:id="@+id/toc_active_bar"
+        android:layout_width="3dp"
+        android:layout_height="22dp"
+        android:background="@color/archive_accent"
+        android:visibility="invisible" />
+
+    <TextView
+        android:id="@+id/tv_chapter_index"
+        android:layout_width="42dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:fontFeatureSettings="tnum"
+        android:gravity="start|center_vertical"
+        android:textColor="@color/archive_text_muted"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/tv_chapter_title"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:paddingTop="11dp"
+        android:paddingBottom="11dp"
+        android:textColor="@color/archive_text_primary"
+        android:textSize="15sp" />
+</LinearLayout>

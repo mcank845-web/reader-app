@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="78dp"
+    android:layout_height="wrap_content"
+    android:layout_marginEnd="10dp"
+    android:gravity="center_horizontal"
+    android:orientation="vertical">
+
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/card_cover_item"
+        android:layout_width="72dp"
+        android:layout_height="96dp"
+        app:cardBackgroundColor="@color/archive_surface_elevated"
+        app:cardCornerRadius="10dp"
+        app:cardElevation="0dp"
+        app:strokeColor="@color/archive_stroke"
+        app:strokeWidth="1.5dp">
+
+        <ImageView
+            android:id="@+id/iv_history_cover"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="历史封面"
+            android:scaleType="centerCrop" />
+
+        <TextView
+            android:id="@+id/tv_history_placeholder"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="默认"
+            android:textColor="@color/archive_text_secondary"
+            android:textSize="11sp" />
+    </com.google.android.material.card.MaterialCardView>
+
+    <TextView
+        android:id="@+id/tv_history_label"
+        android:layout_width="72dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="1"
+        android:textColor="@color/archive_text_secondary"
+        android:textSize="11sp" />
+</LinearLayout>

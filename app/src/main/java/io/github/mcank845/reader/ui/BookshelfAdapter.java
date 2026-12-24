@@ -2,7 +2,6 @@ package io.github.mcank845.reader.ui;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.drawable.GradientDrawable;
 import android.util.LruCache;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -12,91 +11,203 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.data.BookRecord;
+import io.github.mcank845.reader.data.FolderRecord;
 
-public final class BookshelfAdapter extends RecyclerView.Adapter<BookshelfAdapter.VH> {
+public final class BookshelfAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+    private static final int TYPE_FOLDER = 0;
+    private static final int TYPE_BOOK = 1;
+
     public interface Listener {
         void onBookClick(BookRecord book);
         void onBookMoreClick(BookRecord book, View anchor);
+        void onFolderClick(FolderRecord folder);
+        void onFolderMoreClick(FolderRecord folder, View anchor);
+        void onSelectionChanged(int selectedCount);
     }
 
-    private final List<BookRecord> items = new ArrayList<>();
+    private final List<FolderRecord> folders = new ArrayList<>();
+    private final List<BookRecord> books = new ArrayList<>();
+    private final Set<Long> selectedBookIds = new HashSet<>();
     private final Listener listener;
-    private final LruCache<String, Bitmap> coverCache = new LruCache<>(24);
+    private final LruCache<String, Bitmap> coverCache = new LruCache<>(32);
+    private boolean selectionMode = false;
 
     public BookshelfAdapter(Listener listener) {
         this.listener = listener;
     }
 
-    public void submitList(List<BookRecord> books) {
-        items.clear();
-        if (books != null) {
-            items.addAll(books);
+    public void submitData(List<FolderRecord> folderList, List<BookRecord> bookList) {
+        folders.clear();
+        if (folderList != null && !selectionMode) {
+            folders.addAll(folderList);
         }
+        books.clear();
+        if (bookList != null) {
+            books.addAll(bookList);
+        }
+        // Drop selections that are no longer visible.
+        Set<Long> visibleIds = new HashSet<>();
+        for (BookRecord b : books) {
+            visibleIds.add(b.id);
+        }
+        selectedBookIds.retainAll(visibleIds);
         notifyDataSetChanged();
     }
 
-    @NonNull
-    @Override
-    public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View v = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_book, parent, false);
-        return new VH(v);
+    public void setSelectionMode(boolean enabled, List<FolderRecord> currentFolders) {
+        if (this.selectionMode == enabled) {
+            return;
+        }
+        this.selectionMode = enabled;
+        selectedBookIds.clear();
+        folders.clear();
+        if (!enabled && currentFolders != null) {
+            folders.addAll(currentFolders);
+        }
+        notifyDataSetChanged();
+        listener.onSelectionChanged(0);
+    }
+
+    public boolean isSelectionMode() {
+        return selectionMode;
+    }
+
+    public void toggleSelectBook(long bookId) {
+        if (selectedBookIds.contains(bookId)) {
+            selectedBookIds.remove(bookId);
+        } else {
+            selectedBookIds.add(bookId);
+        }
+        notifyDataSetChanged();
+        listener.onSelectionChanged(selectedBookIds.size());
+    }
+
+    public void selectAllOrClear() {
+        if (selectedBookIds.size() == books.size() && !books.isEmpty()) {
+            selectedBookIds.clear();
+        } else {
+            selectedBookIds.clear();
+            for (BookRecord b : books) {
+                selectedBookIds.add(b.id);
+            }
+        }
+        notifyDataSetChanged();
+        listener.onSelectionChanged(selectedBookIds.size());
+    }
+
+    public List<BookRecord> getSelectedBooks() {
+        List<BookRecord> out = new ArrayList<>();
+        for (BookRecord b : books) {
+            if (selectedBookIds.contains(b.id)) {
+                out.add(b);
+            }
+        }
+        return out;
+    }
+
+    public List<Long> getSelectedBookIds() {
+        return new ArrayList<>(selectedBookIds);
+    }
+
+    public boolean hasAllSelected() {
+        return !books.isEmpty() && selectedBookIds.size() == books.size();
+    }
+
+    public void invalidateCover(String path) {
+        if (path != null) {
+            coverCache.remove(path);
+        }
     }
 
     @Override
-    public void onBindViewHolder(@NonNull VH holder, int position) {
-        BookRecord book = items.get(position);
-        holder.tvTitle.setText(book.title);
-
-        String fmtLabel = book.format.toUpperCase(Locale.ROOT);
-        if (!book.author.isEmpty()) {
-            holder.tvAuthor.setText(book.author + " · " + fmtLabel);
-        } else {
-            holder.tvAuthor.setText(fmtLabel);
-        }
-
-        if (!book.progressLabel.isEmpty()) {
-            holder.tvProgress.setText(book.progressLabel);
-        } else {
-            holder.tvProgress.setText("未读");
-        }
-
-        Bitmap cover = loadCover(book.coverPath);
-        if (cover != null) {
-            holder.ivCover.setVisibility(View.VISIBLE);
-            holder.ivCover.setImageBitmap(cover);
-            holder.tvFormatBadge.setVisibility(View.GONE);
-        } else {
-            holder.ivCover.setImageDrawable(null);
-            holder.ivCover.setVisibility(View.GONE);
-            holder.tvFormatBadge.setVisibility(View.VISIBLE);
-            holder.tvFormatBadge.setText(fmtLabel);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(12f);
-            bg.setColor(badgeColor(holder.itemView, book.format));
-            holder.tvFormatBadge.setBackground(bg);
-        }
-
-        holder.itemView.setOnClickListener(v -> listener.onBookClick(book));
-        holder.itemView.setOnLongClickListener(v -> {
-            listener.onBookMoreClick(book, holder.btnMore);
-            return true;
-        });
-        holder.btnMore.setOnClickListener(v -> listener.onBookMoreClick(book, v));
+    public int getItemViewType(int position) {
+        return position < folders.size() ? TYPE_FOLDER : TYPE_BOOK;
     }
 
     @Override
     public int getItemCount() {
-        return items.size();
+        return folders.size() + books.size();
+    }
+
+    @NonNull
+    @Override
+    public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        LayoutInflater inf = LayoutInflater.from(parent.getContext());
+        if (viewType == TYPE_FOLDER) {
+            return new FolderVH(inf.inflate(R.layout.item_folder, parent, false));
+        }
+        return new BookVH(inf.inflate(R.layout.item_book, parent, false));
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+        if (holder instanceof FolderVH) {
+            FolderRecord folder = folders.get(position);
+            FolderVH fvh = (FolderVH) holder;
+            fvh.tvName.setText(folder.name);
+            fvh.tvMeta.setText("文件夹 · " + folder.bookCount + " 本");
+            fvh.itemView.setOnClickListener(v -> listener.onFolderClick(folder));
+            fvh.itemView.setOnLongClickListener(v -> {
+                listener.onFolderMoreClick(folder, fvh.btnMore);
+                return true;
+            });
+            fvh.btnMore.setOnClickListener(v -> listener.onFolderMoreClick(folder, v));
+            return;
+        }
+
+        BookRecord book = books.get(position - folders.size());
+        BookVH bvh = (BookVH) holder;
+        bvh.tvTitle.setText(book.title);
+
+        String fmtLabel = book.format.toUpperCase(Locale.ROOT);
+        String progress = book.progressLabel.isEmpty() ? "未读" : book.progressLabel;
+        if (!book.author.isEmpty()) {
+            bvh.tvSubtitle.setText(book.author + " · " + fmtLabel + " · " + progress);
+        } else {
+            bvh.tvSubtitle.setText(fmtLabel + " · " + progress);
+        }
+
+        Bitmap cover = loadCover(book.coverPath);
+        if (cover != null) {
+            bvh.ivCover.setVisibility(View.VISIBLE);
+            bvh.ivCover.setImageBitmap(cover);
+            bvh.coverPlaceholder.setVisibility(View.GONE);
+        } else {
+            bvh.ivCover.setImageDrawable(null);
+            bvh.ivCover.setVisibility(View.GONE);
+            bvh.coverPlaceholder.setVisibility(View.VISIBLE);
+            bvh.tvCoverTitle.setText(book.title);
+            bvh.tvFormatBadge.setText(fmtLabel);
+        }
+
+        if (selectionMode) {
+            bvh.btnMore.setVisibility(View.GONE);
+            bvh.ivSelect.setVisibility(View.VISIBLE);
+            boolean selected = selectedBookIds.contains(book.id);
+            bvh.ivSelect.setImageResource(selected ? R.drawable.ic_check_circle : R.drawable.ic_circle_outline);
+            bvh.itemView.setOnClickListener(v -> toggleSelectBook(book.id));
+            bvh.itemView.setOnLongClickListener(null);
+        } else {
+            bvh.btnMore.setVisibility(View.VISIBLE);
+            bvh.ivSelect.setVisibility(View.GONE);
+            bvh.itemView.setOnClickListener(v -> listener.onBookClick(book));
+            bvh.itemView.setOnLongClickListener(v -> {
+                listener.onBookMoreClick(book, bvh.btnMore);
+                return true;
+            });
+            bvh.btnMore.setOnClickListener(v -> listener.onBookMoreClick(book, v));
+        }
     }
 
     private Bitmap loadCover(String coverPath) {
@@ -138,32 +249,39 @@ public final class BookshelfAdapter extends RecyclerView.Adapter<BookshelfAdapte
         }
     }
 
-    private static int badgeColor(View v, String format) {
-        if ("epub".equalsIgnoreCase(format)) {
-            return ContextCompat.getColor(v.getContext(), R.color.badge_epub);
-        }
-        if ("pdf".equalsIgnoreCase(format)) {
-            return ContextCompat.getColor(v.getContext(), R.color.badge_pdf);
-        }
-        return ContextCompat.getColor(v.getContext(), R.color.badge_txt);
-    }
-
-    static final class VH extends RecyclerView.ViewHolder {
-        final ImageView ivCover;
-        final TextView tvFormatBadge;
-        final TextView tvTitle;
-        final TextView tvAuthor;
-        final TextView tvProgress;
+    static final class FolderVH extends RecyclerView.ViewHolder {
+        final TextView tvName;
+        final TextView tvMeta;
         final ImageButton btnMore;
 
-        VH(@NonNull View itemView) {
+        FolderVH(@NonNull View itemView) {
+            super(itemView);
+            tvName = itemView.findViewById(R.id.tv_folder_name);
+            tvMeta = itemView.findViewById(R.id.tv_folder_meta);
+            btnMore = itemView.findViewById(R.id.btn_folder_more);
+        }
+    }
+
+    static final class BookVH extends RecyclerView.ViewHolder {
+        final ImageView ivCover;
+        final View coverPlaceholder;
+        final TextView tvCoverTitle;
+        final TextView tvFormatBadge;
+        final TextView tvTitle;
+        final TextView tvSubtitle;
+        final ImageButton btnMore;
+        final ImageView ivSelect;
+
+        BookVH(@NonNull View itemView) {
             super(itemView);
             ivCover = itemView.findViewById(R.id.iv_cover);
+            coverPlaceholder = itemView.findViewById(R.id.cover_placeholder);
+            tvCoverTitle = itemView.findViewById(R.id.tv_cover_title);
             tvFormatBadge = itemView.findViewById(R.id.tv_format_badge);
             tvTitle = itemView.findViewById(R.id.tv_title);
-            tvAuthor = itemView.findViewById(R.id.tv_author);
-            tvProgress = itemView.findViewById(R.id.tv_progress);
+            tvSubtitle = itemView.findViewById(R.id.tv_subtitle);
             btnMore = itemView.findViewById(R.id.btn_more);
+            ivSelect = itemView.findViewById(R.id.iv_select);
         }
     }
 }
