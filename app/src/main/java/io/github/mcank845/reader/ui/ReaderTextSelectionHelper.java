@@ -59,6 +59,7 @@ public final class ReaderTextSelectionHelper {
 
         tvContent.setFocusable(true);
         tvContent.setFocusableInTouchMode(true);
+        tvContent.setDefaultFocusHighlightEnabled(false);
         tvContent.setLongClickable(true);
         tvContent.setTextIsSelectable(true);
         tvContent.setVerticalScrollBarEnabled(false);
