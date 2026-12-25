@@ -1,15 +1,20 @@
 package io.github.mcank845.reader.ui;
 
 import android.content.res.Configuration;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextPaint;
 import android.util.TypedValue;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -35,7 +40,11 @@ import io.github.mcank845.reader.data.ReadingPositionStore;
 import io.github.mcank845.reader.data.ReadingStatsTracker;
 import io.github.mcank845.reader.util.BookRouter;
 import io.github.mcank845.reader.util.ReaderBackgroundController;
+import io.github.mcank845.reader.util.ReaderEdgeBrightnessGesture;
 import io.github.mcank845.reader.util.ReaderPageTransition;
+import io.github.mcank845.reader.util.ReaderUndoBar;
+import io.github.mcank845.reader.util.ReadingHistoryStack;
+import io.github.mcank845.reader.util.ReadingSpeedEstimator;
 import io.github.mcank845.reader.util.SwipeTapHelper;
 import io.github.mcank845.reader.util.SystemBarsHelper;
 import io.github.mcank845.reader.util.TextPaginator;
@@ -74,6 +83,18 @@ public class TxtReadActivity extends AppCompatActivity {
     private int lastRenderedStart = -1;
     private boolean hasRenderedPage = false;
 
+    // 1.11.0 reading experience state
+    private final ReadingHistoryStack historyStack = new ReadingHistoryStack();
+    private ReaderUndoBar undoBar;
+    private ReaderEdgeBrightnessGesture edgeBrightnessGesture;
+    private SeekBar progressSeekBar;
+    private TextView tvSeekPreview;
+    private TextView btnSeekChapter;
+    private TextView btnSeekBook;
+    private boolean seekScopeBook = false;
+    private boolean syncingSeekBar = false;
+    private boolean trackingSeekBar = false;
+
     private final ActivityResultLauncher<String[]> bgPickerLauncher =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
                 if (uri != null) importCustomBackground(uri);
@@ -88,8 +109,8 @@ public class TxtReadActivity extends AppCompatActivity {
                         java.util.List<io.github.mcank845.reader.data.BookNoteRecord> notes = db.listNotes(book.id);
                         java.util.List<io.github.mcank845.reader.data.BookBookmarkRecord> bms = db.listBookmarks(book.id);
                         String content = md
-                                ? io.github.mcank845.reader.util.NotesExportHelper.formatMarkdown(book, notes, bms)
-                                : io.github.mcank845.reader.util.NotesExportHelper.formatPlainText(book, notes, bms);
+                                ? io.github.mcank845.reader.util.NotesExportHelper.formatMarkdown(getApplicationContext(), book, notes, bms)
+                                : io.github.mcank845.reader.util.NotesExportHelper.formatPlainText(getApplicationContext(), book, notes, bms);
                         io.github.mcank845.reader.util.NotesExportHelper.writeToUri(getApplicationContext(), uri, content);
                         runOnUiThread(() -> Toast.makeText(this, "笔记导出成功", Toast.LENGTH_SHORT).show());
                     } catch (Throwable t) {
@@ -133,6 +154,15 @@ public class TxtReadActivity extends AppCompatActivity {
         toolbar.setTitle(book.title);
         toolbar.setNavigationOnClickListener(v -> finish());
 
+        undoBar = new ReaderUndoBar(this);
+        edgeBrightnessGesture = new ReaderEdgeBrightnessGesture(this, new ReaderEdgeBrightnessGesture.Host() {
+            @Override public boolean canStartEdgeGesture() {
+                return !overlaysVisible && tvContent != null && !tvContent.hasSelection();
+            }
+            @Override public void onEdgeTap() { onTapPrevZone(); }
+        });
+        setupSeekControls();
+
         ReaderTextSelectionHelper.attach(this, tvContent, new ReaderTextSelectionHelper.Callbacks() {
             @Override public BookRecord getBook() { return book; }
             @Override public int getCurrentChapter() { return currentChapter; }
@@ -158,8 +188,8 @@ public class TxtReadActivity extends AppCompatActivity {
             @Override public void onSwipePrevPage() { turnPrevPage(); }
             @Override public void onNotesOrBookmarksChanged() { renderCurrentPage(); }
         });
-        findViewById(R.id.btn_prev_chapter).setOnClickListener(v -> jumpChapter(currentChapter - 1, 0));
-        findViewById(R.id.btn_next_chapter).setOnClickListener(v -> jumpChapter(currentChapter + 1, 0));
+        findViewById(R.id.btn_prev_chapter).setOnClickListener(v -> jumpChapterWithUndo(currentChapter - 1, 0));
+        findViewById(R.id.btn_next_chapter).setOnClickListener(v -> jumpChapterWithUndo(currentChapter + 1, 0));
         findViewById(R.id.btn_prev_page).setOnClickListener(v -> turnPrevPage());
         findViewById(R.id.btn_next_page).setOnClickListener(v -> turnNextPage());
         findViewById(R.id.btn_toc).setOnClickListener(v -> showTocDialog());
@@ -243,7 +273,36 @@ public class TxtReadActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        applyKeepScreenOn();
         ReadingStatsTracker.getInstance().onReaderResumed(this, book != null ? book.id : -1L);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            boolean pageTurnByVolume = AppPrefs.isVolumeKeyPageTurnEnabled(this)
+                    && (ttsController == null || !ttsController.isTtsActive());
+            if (pageTurnByVolume) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                        turnPrevPage();
+                    } else {
+                        turnNextPage();
+                    }
+                }
+                return true; // consume both DOWN and UP so system volume UI stays quiet
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (edgeBrightnessGesture != null && edgeBrightnessGesture.onTouchEvent(ev)) {
+            return true;
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override
@@ -259,7 +318,17 @@ public class TxtReadActivity extends AppCompatActivity {
         if (pageTransition != null) pageTransition.cancel();
         if (backgroundController != null) backgroundController.release();
         if (ttsController != null) ttsController.detach();
+        if (undoBar != null) undoBar.release();
+        if (edgeBrightnessGesture != null) edgeBrightnessGesture.release();
         executor.shutdownNow();
+    }
+
+    private void applyKeepScreenOn() {
+        if (AppPrefs.isKeepScreenOnEnabled(this)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
     }
 
     private void importCustomBackground(Uri uri) {
@@ -299,6 +368,7 @@ public class TxtReadActivity extends AppCompatActivity {
         tvContent.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
         tvContent.setLineSpacing(0f, spacing);
         tvContent.setTypeface(AppPrefs.resolveTypeface(this));
+        applyKeepScreenOn();
         if (backgroundController != null) backgroundController.refresh();
         updateSystemBarIcons();
     }
@@ -323,7 +393,7 @@ public class TxtReadActivity extends AppCompatActivity {
                     currentChapter = targetChapter;
                     currentChapterText = text;
                     repaginateCurrent(pendingOffset);
-                    tvFooterLeft.setText(idx.charset.name());
+                    syncSeekControlsIfReady();
                 });
             } catch (Throwable t) {
                 runOnUiThread(() -> {
@@ -337,6 +407,30 @@ public class TxtReadActivity extends AppCompatActivity {
     }
 
     private void jumpChapter(int chapterIdx, int offset) {
+        jumpChapterInternal(chapterIdx, offset, null);
+    }
+
+    /** Explicit cross-chapter jump (buttons / TOC / search / notes / seek bar): pushes history + shows undo bar. */
+    private void jumpChapterWithUndo(int chapterIdx, int offset) {
+        if (index == null || index.chapters.isEmpty()) return;
+        if (chapterIdx < 0) {
+            Toast.makeText(this, "已经是第一章", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (chapterIdx >= index.chapters.size()) {
+            Toast.makeText(this, "已经是最后一章", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (chapterIdx == currentChapter) {
+            jumpWithinChapterWithUndo(offset);
+            return;
+        }
+        ReadingHistoryStack.Position origin = new ReadingHistoryStack.Position(currentChapter, currentOffset());
+        historyStack.push(origin.chapter, origin.offset);
+        jumpChapterInternal(chapterIdx, offset, origin);
+    }
+
+    private void jumpChapterInternal(int chapterIdx, int offset, ReadingHistoryStack.Position undoTo) {
         if (index == null || index.chapters.isEmpty()) return;
         if (chapterIdx < 0) {
             Toast.makeText(this, "已经是第一章", Toast.LENGTH_SHORT).show();
@@ -348,6 +442,7 @@ public class TxtReadActivity extends AppCompatActivity {
         }
         progressBar.setVisibility(View.VISIBLE);
         final boolean gotoEnd = (offset < 0);
+        final boolean ttsAutoJump = pendingTtsFeedChapter == chapterIdx;
         executor.execute(() -> {
             try {
                 String text = TxtEngine.readChapter(index, chapterIdx);
@@ -358,12 +453,15 @@ public class TxtReadActivity extends AppCompatActivity {
                     currentChapterText = text;
                     repaginateCurrent(gotoEnd ? Integer.MAX_VALUE : offset, true);
                     saveProgress();
-                    if (pendingTtsFeedChapter == chapterIdx && book != null && index != null) {
+                    if (ttsAutoJump && pendingTtsFeedChapter == chapterIdx && book != null && index != null) {
                         pendingTtsFeedChapter = -1;
                         String chTitle = index.chapters.get(chapterIdx).title;
                         io.github.mcank845.reader.service.TtsPlaybackService.feedNextChapter(
                                 book.id, chapterIdx, chTitle,
                                 io.github.mcank845.reader.util.TtsSplitter.split(text));
+                    }
+                    if (undoTo != null && !ttsAutoJump) {
+                        showUndoBar(undoTo);
                     }
                 });
             } catch (Throwable t) {
@@ -374,6 +472,34 @@ public class TxtReadActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    private void jumpWithinChapterWithUndo(int targetOffset) {
+        if (index == null || index.chapters.isEmpty() || pages.isEmpty()) return;
+        int safeLen = currentChapterText.length();
+        int target = Math.max(0, Math.min(targetOffset, safeLen));
+        int targetPage = TextPaginator.findPageForOffset(pages, target);
+        if (targetPage == currentPage) return;
+        ReadingHistoryStack.Position origin = new ReadingHistoryStack.Position(currentChapter, currentOffset());
+        historyStack.push(origin.chapter, origin.offset);
+        if (overlaysVisible) toggleOverlays();
+        repaginateCurrent(target, true);
+        showUndoBar(origin);
+    }
+
+    private void showUndoBar(ReadingHistoryStack.Position origin) {
+        if (undoBar == null) return;
+        undoBar.show(() -> restorePosition(origin));
+    }
+
+    private void restorePosition(ReadingHistoryStack.Position pos) {
+        if (index == null || index.chapters.isEmpty() || pos == null) return;
+        int ch = Math.max(0, Math.min(pos.chapter, index.chapters.size() - 1));
+        if (ch == currentChapter) {
+            repaginateCurrent(pos.offset, true);
+        } else {
+            jumpChapterInternal(ch, pos.offset, null);
+        }
     }
 
     private void repaginateCurrent(int targetOffset) {
@@ -480,6 +606,8 @@ public class TxtReadActivity extends AppCompatActivity {
         tvHeader.setText(ch.title);
         tvFooterRight.setText((currentPage + 1) + "/" + pages.size() + " · "
                 + (currentChapter + 1) + "/" + index.chapters.size() + "章");
+        updateFooterStats();
+        syncSeekControlsIfReady();
     }
 
     private void onTapNextZone() {
@@ -540,6 +668,10 @@ public class TxtReadActivity extends AppCompatActivity {
         int vis = overlaysVisible ? View.VISIBLE : View.GONE;
         toolbar.setVisibility(vis);
         bottomBar.setVisibility(vis);
+        if (overlaysVisible) {
+            if (undoBar != null) undoBar.hide();
+            syncSeekControlsIfReady();
+        }
         updateSystemBarIcons();
     }
 
@@ -560,10 +692,9 @@ public class TxtReadActivity extends AppCompatActivity {
             @Override public CharSequence getCurrentPageText() { return tvContent.getText(); }
             @Override public void jumpToPosition(int chapterIndex, int offset) {
                 if (chapterIndex == currentChapter) {
-                    repaginateCurrent(offset, true);
-                    saveProgress();
+                    jumpWithinChapterWithUndo(offset);
                 } else {
-                    jumpChapter(chapterIndex, offset);
+                    jumpChapterWithUndo(chapterIndex, offset);
                 }
             }
             @Override public void onNotesChanged() { renderCurrentPage(); }
@@ -592,10 +723,9 @@ public class TxtReadActivity extends AppCompatActivity {
             searchHighlightChapter = hit.chapterIndex;
             searchHighlightOffset = hit.offsetInChapter;
             if (hit.chapterIndex == currentChapter) {
-                repaginateCurrent(hit.offsetInChapter, true);
-                saveProgress();
+                jumpWithinChapterWithUndo(hit.offsetInChapter);
             } else {
-                jumpChapter(hit.chapterIndex, hit.offsetInChapter);
+                jumpChapterWithUndo(hit.chapterIndex, hit.offsetInChapter);
             }
         });
     }
@@ -618,8 +748,182 @@ public class TxtReadActivity extends AppCompatActivity {
                 java.util.Collections.singletonList(new TocBottomSheetDialog.Section(null, entries, true));
         TocBottomSheetDialog.show(this, sections, entry -> {
             if (overlaysVisible) toggleOverlays();
-            jumpChapter(entry.chapterIndex, 0);
+            if (entry.chapterIndex == currentChapter) {
+                jumpWithinChapterWithUndo(0);
+            } else {
+                jumpChapterWithUndo(entry.chapterIndex, 0);
+            }
         });
+    }
+
+    // --- 1.11.0 progress seek bar / footer estimate ---
+
+    private void setupSeekControls() {
+        progressSeekBar = findViewById(R.id.sb_reader_progress);
+        tvSeekPreview = findViewById(R.id.tv_seek_preview);
+        btnSeekChapter = findViewById(R.id.btn_seek_chapter);
+        btnSeekBook = findViewById(R.id.btn_seek_book);
+        if (progressSeekBar == null) return;
+        btnSeekChapter.setOnClickListener(v -> setSeekScope(false));
+        btnSeekBook.setOnClickListener(v -> setSeekScope(true));
+        progressSeekBar.setMax(1000);
+        progressSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (syncingSeekBar) return;
+                updateSeekPreview(progress);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+                trackingSeekBar = true;
+                updateSeekPreview(seekBar.getProgress());
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                trackingSeekBar = false;
+                commitSeek(seekBar.getProgress());
+            }
+        });
+        updateSeekScopeStyles();
+    }
+
+    private void setSeekScope(boolean bookScope) {
+        if (seekScopeBook == bookScope) return;
+        seekScopeBook = bookScope;
+        updateSeekScopeStyles();
+        syncSeekControlsIfReady();
+    }
+
+    private void updateSeekScopeStyles() {
+        if (btnSeekChapter == null || btnSeekBook == null) return;
+        int accent = getColor(R.color.archive_accent);
+        int secondary = getColor(R.color.archive_text_secondary);
+        btnSeekChapter.setTextColor(seekScopeBook ? secondary : accent);
+        btnSeekChapter.setTypeface(null, seekScopeBook ? Typeface.NORMAL : Typeface.BOLD);
+        btnSeekBook.setTextColor(seekScopeBook ? accent : secondary);
+        btnSeekBook.setTypeface(null, seekScopeBook ? Typeface.BOLD : Typeface.NORMAL);
+    }
+
+    private void syncSeekControlsIfReady() {
+        if (progressSeekBar == null || trackingSeekBar) return;
+        if (index == null || index.chapters.isEmpty() || pages.isEmpty()) {
+            updateSeekPreview(0);
+            return;
+        }
+        int value = computeSeekValue();
+        syncingSeekBar = true;
+        progressSeekBar.setProgress(value);
+        syncingSeekBar = false;
+        updateSeekPreview(value);
+    }
+
+    private int computeSeekValue() {
+        if (index == null || index.chapters.isEmpty()) return 0;
+        if (seekScopeBook) {
+            int ch = Math.max(0, Math.min(currentChapter, index.chapters.size() - 1));
+            if (ch == index.chapters.size() - 1 && !pages.isEmpty() && currentPage >= pages.size() - 1) {
+                return 1000;
+            }
+            long total = Math.max(1L, index.totalChars);
+            long global = Math.max(0L, index.chapters.get(ch).startChar + currentOffset());
+            return (int) Math.max(0L, Math.min(1000L, Math.round(global * 1000.0 / total)));
+        }
+        int len = currentChapterText.length();
+        if (len <= 0) return 0;
+        return (int) Math.max(0L, Math.min(1000L, Math.round(currentOffset() * 1000.0 / len)));
+    }
+
+    private void updateSeekPreview(int progress) {
+        if (tvSeekPreview == null) return;
+        tvSeekPreview.setText(buildSeekPreview(progress));
+    }
+
+    private String buildSeekPreview(int progress) {
+        if (index == null || index.chapters.isEmpty()) return "拖动选择位置";
+        int clamped = Math.max(0, Math.min(1000, progress));
+        if (seekScopeBook) {
+            long total = Math.max(1L, index.totalChars);
+            long global = Math.round(total * (clamped / 1000f));
+            int ch = findChapterForGlobal(global);
+            String title = index.chapters.get(ch).title == null ? "" : index.chapters.get(ch).title;
+            if (title.length() > 10) title = title.substring(0, 10) + "…";
+            return "全书 " + Math.round(clamped / 10f) + "% · " + (ch + 1) + "/"
+                    + index.chapters.size() + "章" + (title.isEmpty() ? "" : " · " + title);
+        }
+        int len = Math.max(0, currentChapterText.length());
+        int pct = Math.round(clamped / 10f);
+        if (pages.isEmpty()) return "本章 " + pct + "%";
+        int targetOffset = Math.min(len, Math.round(len * clamped / 1000f));
+        int pageIdx = Math.max(0, Math.min(pages.size() - 1,
+                TextPaginator.findPageForOffset(pages, targetOffset)));
+        return "本章 " + pct + "% · 第 " + (pageIdx + 1) + "/" + pages.size() + " 页";
+    }
+
+    private int findChapterForGlobal(long globalChar) {
+        if (index == null || index.chapters.isEmpty()) return 0;
+        int last = index.chapters.size() - 1;
+        for (int i = 0; i <= last; i++) {
+            TxtEngine.Chapter c = index.chapters.get(i);
+            if (globalChar < c.endChar || i == last) return i;
+        }
+        return last;
+    }
+
+    private void commitSeek(int progress) {
+        if (index == null || index.chapters.isEmpty() || pages.isEmpty()) return;
+        int clamped = Math.max(0, Math.min(1000, progress));
+        int targetCh = currentChapter;
+        int targetOff;
+        if (seekScopeBook) {
+            long total = Math.max(1L, index.totalChars);
+            long global = Math.round(total * (clamped / 1000f));
+            targetCh = findChapterForGlobal(global);
+            TxtEngine.Chapter c = index.chapters.get(targetCh);
+            long span = Math.max(1L, c.endChar - c.startChar);
+            double ratio = Math.max(0.0, Math.min(1.0, (global - c.startChar) / (double) span));
+            if (targetCh == currentChapter) {
+                int len = currentChapterText.length();
+                targetOff = clamped >= 1000 ? len : (int) Math.round(len * ratio);
+            } else {
+                targetOff = (int) Math.round(span * ratio);
+            }
+        } else {
+            int len = currentChapterText.length();
+            targetOff = (int) Math.round(len * clamped / 1000f);
+        }
+        if (overlaysVisible) toggleOverlays();
+        if (targetCh == currentChapter) {
+            jumpWithinChapterWithUndo(targetOff);
+        } else {
+            jumpChapterWithUndo(targetCh, targetOff);
+        }
+    }
+
+    private void updateFooterStats() {
+        if (index == null || index.chapters.isEmpty() || tvFooterLeft == null) return;
+        int ch = Math.max(0, Math.min(currentChapter, index.chapters.size() - 1));
+        long chapterStart = 0L;
+        long chapterLen = Math.max(1L, currentChapterText.length());
+        try {
+            TxtEngine.Chapter chapter = index.chapters.get(ch);
+            chapterStart = Math.max(0L, chapter.startChar);
+            chapterLen = Math.max(1L, chapter.endChar - chapter.startChar);
+        } catch (Throwable ignored) {
+        }
+        int off = currentOffset();
+        float pct = computePercent(ch, off, chapterStart, chapterLen);
+        boolean finished = ch >= index.chapters.size() - 1 && !pages.isEmpty()
+                && currentPage >= pages.size() - 1;
+        int shownPct = finished ? 100 : Math.min(99, Math.round(pct));
+        long readPos = chapterStart + Math.max(0L, Math.min(off, chapterLen));
+        long remainingChars = finished ? 0L : Math.max(0L, index.totalChars - readPos);
+        boolean hasData = index.totalChars > 0L;
+        float rate = ReadingSpeedEstimator.getCharsPerMinute(this);
+        float remainingMinutes = remainingChars / Math.max(1f, rate);
+        tvFooterLeft.setText(ReadingSpeedEstimator.formatProgressLine(
+                shownPct, remainingMinutes, hasData));
     }
 
     private int currentOffset() {

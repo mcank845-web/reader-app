@@ -810,19 +810,23 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
     public void onBookMoreClick(BookRecord book, View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
         popup.getMenu().add(0, 1, 0, R.string.menu_open);
-        popup.getMenu().add(0, 2, 1, R.string.menu_rename);
-        popup.getMenu().add(0, 4, 2, "封面设置");
+        popup.getMenu().add(0, 8, 1, "书籍详情");
+        popup.getMenu().add(0, 2, 2, R.string.menu_rename);
+        popup.getMenu().add(0, 4, 3, "封面设置");
         if (currentFolder != null) {
-            popup.getMenu().add(0, 5, 3, "移出文件夹");
+            popup.getMenu().add(0, 5, 4, "移出文件夹");
         } else {
-            popup.getMenu().add(0, 6, 3, "放入文件夹");
+            popup.getMenu().add(0, 6, 4, "放入文件夹");
         }
-        popup.getMenu().add(0, 7, 4, "多选");
-        popup.getMenu().add(0, 3, 5, R.string.menu_delete);
+        popup.getMenu().add(0, 7, 5, "多选");
+        popup.getMenu().add(0, 3, 6, R.string.menu_delete);
         popup.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
             if (id == 1) {
                 BookRouter.open(this, book);
+                return true;
+            } else if (id == 8) {
+                BookDetailActivity.start(this, book.id);
                 return true;
             } else if (id == 2) {
                 showRenameDialog(book);

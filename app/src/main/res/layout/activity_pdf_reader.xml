@@ -84,13 +84,31 @@
             android:paddingHorizontal="16dp"
             android:paddingVertical="8dp">
 
-            <TextView
-                android:id="@+id/tv_pdf_size"
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:textColor="@color/archive_text_secondary"
-                android:textSize="12sp" />
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_pdf_progress_stats"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/archive_text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_pdf_size"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/archive_text_secondary"
+                    android:textSize="11sp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/tv_pdf_page_indicator"
@@ -127,12 +145,51 @@
         android:layout_marginBottom="12dp"
         android:background="@drawable/bg_reader_overlay_card"
         android:elevation="8dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:orientation="vertical"
         android:paddingHorizontal="12dp"
         android:paddingVertical="10dp"
         android:tag="floating"
         android:visibility="gone">
+
+        <!-- 1.11.0 Progress seek bar: drag to preview page, release to jump -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_seek_preview"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:gravity="end"
+                android:maxLines="1"
+                android:textColor="@color/archive_text_secondary"
+                android:textSize="11sp" />
+
+            <SeekBar
+                android:id="@+id/sb_reader_progress"
+                android:layout_width="match_parent"
+                android:layout_height="28dp"
+                android:layout_marginTop="2dp"
+                android:max="1000"
+                android:progressBackgroundTint="@color/archive_seek_track"
+                android:progressTint="@color/archive_accent"
+                android:thumbTint="@color/archive_accent" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="0.5dp"
+            android:layout_marginHorizontal="6dp"
+            android:layout_marginBottom="8dp"
+            android:background="@color/archive_divider" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
         <TextView
             android:id="@+id/btn_prev_page"
@@ -177,5 +234,26 @@
             android:textColor="@color/archive_accent"
             android:textSize="13sp"
             android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
+
+    <!-- 1.11.0 Accidental-touch rollback bar -->
+    <TextView
+        android:id="@+id/tv_undo_jump"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/bg_reader_overlay_card"
+        android:clickable="true"
+        android:elevation="12dp"
+        android:focusable="true"
+        android:gravity="center"
+        android:paddingHorizontal="18dp"
+        android:paddingVertical="11dp"
+        android:text="回到上次位置"
+        android:textColor="@color/archive_accent"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 </FrameLayout>

@@ -170,6 +170,42 @@
             app:trackTint="@color/selector_archive_switch_track"
             app:useMaterialThemeColors="false" />
 
+        <!-- 1.11.0 Reading experience switches -->
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/sw_volume_keys"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="40dp"
+            android:text="音量键翻页"
+            android:textColor="@color/archive_text_primary"
+            android:textSize="14sp"
+            app:showText="false"
+            app:thumbTint="@color/selector_archive_switch_thumb"
+            app:trackTint="@color/selector_archive_switch_track"
+            app:useMaterialThemeColors="false" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/sw_keep_screen_on"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="40dp"
+            android:text="阅读页常亮"
+            android:textColor="@color/archive_text_primary"
+            android:textSize="14sp"
+            app:showText="false"
+            app:thumbTint="@color/selector_archive_switch_thumb"
+            app:trackTint="@color/selector_archive_switch_track"
+            app:useMaterialThemeColors="false" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:lineSpacingExtra="2dp"
+            android:text="音量键：上键上一页，下键下一页；朗读播放时音量键恢复调节音量。屏幕左侧边缘上下滑可调当前阅读亮度。"
+            android:textColor="@color/archive_text_muted"
+            android:textSize="11sp" />
+
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"

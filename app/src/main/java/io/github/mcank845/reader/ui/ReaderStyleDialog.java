@@ -139,6 +139,12 @@ public final class ReaderStyleDialog {
         SwitchMaterial swPageAnimation = view.findViewById(R.id.sw_page_animation);
         swPageAnimation.setChecked(AppPrefs.isPageTurnAnimationEnabled(context));
 
+        // 1.11.0 Volume-key page turn + keep screen on switches
+        SwitchMaterial swVolumeKeys = view.findViewById(R.id.sw_volume_keys);
+        swVolumeKeys.setChecked(AppPrefs.isVolumeKeyPageTurnEnabled(context));
+        SwitchMaterial swKeepScreenOn = view.findViewById(R.id.sw_keep_screen_on);
+        swKeepScreenOn.setChecked(AppPrefs.isKeepScreenOnEnabled(context));
+
         // --- 1.9.0 Custom background section ---
         refreshBackgroundStatus();
 
@@ -205,6 +211,8 @@ public final class ReaderStyleDialog {
                         AppPrefs.setReaderTheme(context, AppPrefs.READER_PAPER);
                     }
                     AppPrefs.setPageTurnAnimationEnabled(context, swPageAnimation.isChecked());
+                    AppPrefs.setVolumeKeyPageTurnEnabled(context, swVolumeKeys.isChecked());
+                    AppPrefs.setKeepScreenOnEnabled(context, swKeepScreenOn.isChecked());
                     if (onApplied != null) {
                         onApplied.run();
                     }

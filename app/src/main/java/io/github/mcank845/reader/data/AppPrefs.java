@@ -24,6 +24,8 @@ public final class AppPrefs {
     public static final String KEY_READER_BG_PATH = "reader_bg_path";
     public static final String KEY_READER_BG_DIM = "reader_bg_dim";
     public static final String KEY_PAGE_TURN_ANIMATION = "page_turn_animation"; // boolean, default true
+    public static final String KEY_VOLUME_KEY_PAGE_TURN = "volume_key_page_turn"; // boolean, default true
+    public static final String KEY_KEEP_SCREEN_ON = "keep_screen_on"; // boolean, default false
     public static final String KEY_TOMATO_PASSWORD = "tomato_password";
     public static final String KEY_TOMATO_DATA_DIR = "tomato_data_dir";
     public static final String KEY_TTS_BASE_URL = "tts_base_url";
@@ -202,6 +204,24 @@ public final class AppPrefs {
 
     public static void setPageTurnAnimationEnabled(Context ctx, boolean enabled) {
         prefs(ctx).edit().putBoolean(KEY_PAGE_TURN_ANIMATION, enabled).apply();
+    }
+
+    /** 1.11.0 Volume UP/DOWN page turn switch (default on; bypassed while TTS is playing). */
+    public static boolean isVolumeKeyPageTurnEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_VOLUME_KEY_PAGE_TURN, true);
+    }
+
+    public static void setVolumeKeyPageTurnEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_VOLUME_KEY_PAGE_TURN, enabled).apply();
+    }
+
+    /** 1.11.0 Keep the reader page awake via FLAG_KEEP_SCREEN_ON (default off). */
+    public static boolean isKeepScreenOnEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_KEEP_SCREEN_ON, false);
+    }
+
+    public static void setKeepScreenOnEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_KEEP_SCREEN_ON, enabled).apply();
     }
 
     public static String getTomatoPassword(Context ctx) {

@@ -19,6 +19,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.switchmaterial.SwitchMaterial;
 
 import java.util.Locale;
 
@@ -27,6 +28,9 @@ import io.github.mcank845.reader.data.AppPrefs;
 import io.github.mcank845.reader.util.SystemBarsHelper;
 
 public class SettingsActivity extends AppCompatActivity {
+    private SwitchMaterial swVolumeKeys;
+    private SwitchMaterial swKeepScreenOn;
+
     private final ActivityResultLauncher<String> backupExportLauncher =
             registerForActivityResult(new ActivityResultContracts.CreateDocument("application/zip"), uri -> {
                 if (uri == null) return;
@@ -93,6 +97,20 @@ public class SettingsActivity extends AppCompatActivity {
         // Reading statistics entry (1.8.0)
         findViewById(R.id.btn_open_stats).setOnClickListener(v ->
                 startActivity(new Intent(this, ReadingStatsActivity.class)));
+
+        // 1.11.0 Reading history timeline entry
+        findViewById(R.id.btn_open_history).setOnClickListener(v ->
+                startActivity(new Intent(this, ReadingHistoryActivity.class)));
+
+        // 1.11.0 Reading operation switches
+        swVolumeKeys = findViewById(R.id.sw_settings_volume_keys);
+        swKeepScreenOn = findViewById(R.id.sw_settings_keep_screen_on);
+        swVolumeKeys.setChecked(AppPrefs.isVolumeKeyPageTurnEnabled(this));
+        swKeepScreenOn.setChecked(AppPrefs.isKeepScreenOnEnabled(this));
+        swVolumeKeys.setOnCheckedChangeListener((buttonView, isChecked) ->
+                AppPrefs.setVolumeKeyPageTurnEnabled(SettingsActivity.this, isChecked));
+        swKeepScreenOn.setOnCheckedChangeListener((buttonView, isChecked) ->
+                AppPrefs.setKeepScreenOnEnabled(SettingsActivity.this, isChecked));
 
         // App theme
         RadioGroup rgTheme = findViewById(R.id.rg_theme);
@@ -292,6 +310,17 @@ public class SettingsActivity extends AppCompatActivity {
                 }
             }).start();
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (swVolumeKeys != null) {
+            swVolumeKeys.setChecked(AppPrefs.isVolumeKeyPageTurnEnabled(this));
+        }
+        if (swKeepScreenOn != null) {
+            swKeepScreenOn.setChecked(AppPrefs.isKeepScreenOnEnabled(this));
+        }
     }
 
     /** Quick offline check: initialize Android system TTS and verify language data exists. */

@@ -1,15 +1,20 @@
 package io.github.mcank845.reader.ui;
 
 import android.content.res.Configuration;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Spanned;
 import android.util.TypedValue;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -45,7 +50,11 @@ import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
 import io.github.mcank845.reader.util.EpubChapterRenderer;
 import io.github.mcank845.reader.util.ReaderBackgroundController;
+import io.github.mcank845.reader.util.ReaderEdgeBrightnessGesture;
 import io.github.mcank845.reader.util.ReaderPageTransition;
+import io.github.mcank845.reader.util.ReaderUndoBar;
+import io.github.mcank845.reader.util.ReadingHistoryStack;
+import io.github.mcank845.reader.util.ReadingSpeedEstimator;
 import io.github.mcank845.reader.util.SwipeTapHelper;
 import io.github.mcank845.reader.util.SystemBarsHelper;
 
@@ -94,6 +103,19 @@ public class EpubReadActivity extends AppCompatActivity {
     private int lastRenderedStart = -1;
     private boolean hasRenderedPage = false;
 
+    // 1.11.0 reading experience state
+    private final ReadingHistoryStack historyStack = new ReadingHistoryStack();
+    private final java.util.Map<Integer, Integer> observedChapterLengths = new java.util.HashMap<>();
+    private ReaderUndoBar undoBar;
+    private ReaderEdgeBrightnessGesture edgeBrightnessGesture;
+    private SeekBar progressSeekBar;
+    private TextView tvSeekPreview;
+    private TextView btnSeekChapter;
+    private TextView btnSeekBook;
+    private boolean seekScopeBook = false;
+    private boolean syncingSeekBar = false;
+    private boolean trackingSeekBar = false;
+
     private final ActivityResultLauncher<String[]> bgPickerLauncher =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
                 if (uri != null) importCustomBackground(uri);
@@ -108,8 +130,8 @@ public class EpubReadActivity extends AppCompatActivity {
                         java.util.List<io.github.mcank845.reader.data.BookNoteRecord> notes = db.listNotes(bookRecord.id);
                         java.util.List<io.github.mcank845.reader.data.BookBookmarkRecord> bms = db.listBookmarks(bookRecord.id);
                         String content = md
-                                ? io.github.mcank845.reader.util.NotesExportHelper.formatMarkdown(bookRecord, notes, bms)
-                                : io.github.mcank845.reader.util.NotesExportHelper.formatPlainText(bookRecord, notes, bms);
+                                ? io.github.mcank845.reader.util.NotesExportHelper.formatMarkdown(getApplicationContext(), bookRecord, notes, bms)
+                                : io.github.mcank845.reader.util.NotesExportHelper.formatPlainText(getApplicationContext(), bookRecord, notes, bms);
                         io.github.mcank845.reader.util.NotesExportHelper.writeToUri(getApplicationContext(), uri, content);
                         runOnUiThread(() -> Toast.makeText(this, "笔记导出成功", Toast.LENGTH_SHORT).show());
                     } catch (Throwable t) {
@@ -159,6 +181,15 @@ public class EpubReadActivity extends AppCompatActivity {
         toolbar.setTitle(bookRecord.title);
         toolbar.setNavigationOnClickListener(v -> finish());
 
+        undoBar = new ReaderUndoBar(this);
+        edgeBrightnessGesture = new ReaderEdgeBrightnessGesture(this, new ReaderEdgeBrightnessGesture.Host() {
+            @Override public boolean canStartEdgeGesture() {
+                return !overlaysVisible && tvContent != null && !tvContent.hasSelection();
+            }
+            @Override public void onEdgeTap() { onTapPrevZone(); }
+        });
+        setupSeekControls();
+
         ReaderTextSelectionHelper.attach(this, tvContent, new ReaderTextSelectionHelper.Callbacks() {
             @Override public BookRecord getBook() { return bookRecord; }
             @Override public int getCurrentChapter() { return currentChapter; }
@@ -184,8 +215,8 @@ public class EpubReadActivity extends AppCompatActivity {
             @Override public void onSwipePrevPage() { turnPrevPage(); }
             @Override public void onNotesOrBookmarksChanged() { renderCurrentPage(); }
         });
-        findViewById(R.id.btn_prev_chapter).setOnClickListener(v -> loadChapter(currentChapter - 1, 0, null));
-        findViewById(R.id.btn_next_chapter).setOnClickListener(v -> loadChapter(currentChapter + 1, 0, null));
+        findViewById(R.id.btn_prev_chapter).setOnClickListener(v -> loadChapterWithUndo(currentChapter - 1, 0, null));
+        findViewById(R.id.btn_next_chapter).setOnClickListener(v -> loadChapterWithUndo(currentChapter + 1, 0, null));
         findViewById(R.id.btn_prev_page).setOnClickListener(v -> turnPrevPage());
         findViewById(R.id.btn_next_page).setOnClickListener(v -> turnNextPage());
         findViewById(R.id.btn_toc).setOnClickListener(v -> showTocDialog());
@@ -272,7 +303,36 @@ public class EpubReadActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        applyKeepScreenOn();
         ReadingStatsTracker.getInstance().onReaderResumed(this, bookRecord != null ? bookRecord.id : -1L);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            boolean pageTurnByVolume = AppPrefs.isVolumeKeyPageTurnEnabled(this)
+                    && (ttsController == null || !ttsController.isTtsActive());
+            if (pageTurnByVolume) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                        turnPrevPage();
+                    } else {
+                        turnNextPage();
+                    }
+                }
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (edgeBrightnessGesture != null && edgeBrightnessGesture.onTouchEvent(ev)) {
+            return true;
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override
@@ -288,12 +348,22 @@ public class EpubReadActivity extends AppCompatActivity {
         if (pageTransition != null) pageTransition.cancel();
         if (backgroundController != null) backgroundController.release();
         if (ttsController != null) ttsController.detach();
+        if (undoBar != null) undoBar.release();
+        if (edgeBrightnessGesture != null) edgeBrightnessGesture.release();
         final EpubBook toClose = epubBook;
         epubBook = null;
         if (toClose != null) {
             executor.execute(toClose::close);
         }
         executor.shutdown();
+    }
+
+    private void applyKeepScreenOn() {
+        if (AppPrefs.isKeepScreenOnEnabled(this)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
     }
 
     private void importCustomBackground(Uri uri) {
@@ -333,6 +403,7 @@ public class EpubReadActivity extends AppCompatActivity {
         tvContent.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
         tvContent.setLineSpacing(0f, spacing);
         tvContent.setTypeface(AppPrefs.resolveTypeface(this));
+        applyKeepScreenOn();
         if (backgroundController != null) backgroundController.refresh();
         updateSystemBarIcons();
     }
@@ -376,7 +447,6 @@ public class EpubReadActivity extends AppCompatActivity {
                     rawToc = tocTree == null ? Collections.emptyList() : tocTree;
                     spanVolumeTitles = spanVols;
                     flatToc = tocItems;
-                    tvFooterLeft.setText("EPUB");
                     if (count == 0) {
                         progressBar.setVisibility(View.GONE);
                         Toast.makeText(this, "该 EPUB 没有可读章节", Toast.LENGTH_LONG).show();
@@ -403,10 +473,75 @@ public class EpubReadActivity extends AppCompatActivity {
     }
 
     private void loadChapter(int chapterIndex, int targetOffset, String targetAnchor) {
-        loadChapter(chapterIndex, targetOffset, targetAnchor, true);
+        loadChapterInternal(chapterIndex, targetOffset, targetAnchor, true, null);
     }
 
     private void loadChapter(int chapterIndex, int targetOffset, String targetAnchor, boolean countPageTurn) {
+        loadChapterInternal(chapterIndex, targetOffset, targetAnchor, countPageTurn, null);
+    }
+
+    /** Explicit cross-chapter jump (buttons / TOC / search / notes / seek bar): pushes history + shows undo bar. */
+    private void loadChapterWithUndo(int chapterIndex, int targetOffset, String targetAnchor) {
+        if (epubBook == null || chapterCount == 0) return;
+        if (chapterIndex < 0) {
+            Toast.makeText(this, "已经是第一章", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (chapterIndex >= chapterCount) {
+            Toast.makeText(this, "已经是最后一章", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (chapterIndex == currentChapter && rendered != null) {
+            int off = (targetAnchor != null && !targetAnchor.isEmpty())
+                    ? rendered.findAnchorOffset(targetAnchor) : Math.max(0, targetOffset);
+            jumpWithinChapterWithUndo(off);
+            return;
+        }
+        ReadingHistoryStack.Position origin = new ReadingHistoryStack.Position(currentChapter, currentOffset());
+        historyStack.push(origin.chapter, origin.offset);
+        loadChapterInternal(chapterIndex, targetOffset, targetAnchor, true, origin);
+    }
+
+    private void jumpWithinChapterWithUndo(int targetOffset) {
+        if (rendered == null || pages.isEmpty()) return;
+        int safeLen = rendered.text.length();
+        int target = Math.max(0, Math.min(targetOffset, safeLen));
+        int targetPage = findPageForOffset(pages, target);
+        if (targetPage == currentPage) return;
+        ReadingHistoryStack.Position origin = new ReadingHistoryStack.Position(currentChapter, currentOffset());
+        historyStack.push(origin.chapter, origin.offset);
+        if (overlaysVisible) toggleOverlays();
+        currentPage = targetPage;
+        renderCurrentPage();
+        saveProgress();
+        trackPageTurn();
+        showUndoBar(origin);
+    }
+
+    private void showUndoBar(ReadingHistoryStack.Position origin) {
+        if (undoBar == null) return;
+        undoBar.show(() -> restorePosition(origin));
+    }
+
+    private void restorePosition(ReadingHistoryStack.Position pos) {
+        if (epubBook == null || chapterCount == 0 || pos == null) return;
+        int ch = Math.max(0, Math.min(pos.chapter, chapterCount - 1));
+        if (ch == currentChapter) {
+            if (rendered == null || pages.isEmpty()) return;
+            int targetPage = findPageForOffset(pages, Math.max(0, Math.min(pos.offset, rendered.text.length())));
+            if (targetPage != currentPage) {
+                currentPage = targetPage;
+                renderCurrentPage();
+                saveProgress();
+                trackPageTurn();
+            }
+        } else {
+            loadChapterInternal(ch, pos.offset, null, true, null);
+        }
+    }
+
+    private void loadChapterInternal(int chapterIndex, int targetOffset, String targetAnchor,
+                                     boolean countPageTurn, ReadingHistoryStack.Position undoTo) {
         if (epubBook == null || chapterCount == 0) return;
         if (chapterIndex < 0) {
             Toast.makeText(this, "已经是第一章", Toast.LENGTH_SHORT).show();
@@ -419,7 +554,7 @@ public class EpubReadActivity extends AppCompatActivity {
         int w = tvContent.getWidth();
         int h = tvContent.getHeight();
         if (w <= 0 || h <= 0) {
-            tvContent.post(() -> loadChapter(chapterIndex, targetOffset, targetAnchor, countPageTurn));
+            tvContent.post(() -> loadChapterInternal(chapterIndex, targetOffset, targetAnchor, countPageTurn, undoTo));
             return;
         }
 
@@ -429,6 +564,7 @@ public class EpubReadActivity extends AppCompatActivity {
         final float lineSpacing = AppPrefs.getLineSpacing(this);
         final android.graphics.Typeface tf = AppPrefs.resolveTypeface(this);
         final boolean gotoEnd = (targetOffset < 0);
+        final boolean ttsAutoJump = pendingTtsFeedChapter == chapterIndex;
 
         executor.execute(() -> {
             try {
@@ -464,17 +600,21 @@ public class EpubReadActivity extends AppCompatActivity {
                     rendered = rc;
                     pages = computedPages;
                     currentPage = targetPage;
+                    observedChapterLengths.put(chapterIndex, rc.text == null ? 0 : rc.text.length());
                     tvHeader.setText(ref.getTitle());
                     renderCurrentPage(countPageTurn);
                     saveProgressAtOffset(resolvedOffset);
                     if (countPageTurn) {
                         trackPageTurn();
                     }
-                    if (pendingTtsFeedChapter == chapterIndex && bookRecord != null) {
+                    if (ttsAutoJump && pendingTtsFeedChapter == chapterIndex && bookRecord != null) {
                         pendingTtsFeedChapter = -1;
                         io.github.mcank845.reader.service.TtsPlaybackService.feedNextChapter(
                                 bookRecord.id, chapterIndex, ref.getTitle(),
                                 io.github.mcank845.reader.util.TtsSplitter.split(rc.text));
+                    }
+                    if (undoTo != null && !ttsAutoJump) {
+                        showUndoBar(undoTo);
                     }
                 });
             } catch (EpubKitException e) {
@@ -609,6 +749,8 @@ public class EpubReadActivity extends AppCompatActivity {
 
         tvFooterRight.setText((currentPage + 1) + "/" + pages.size() + " · "
                 + (currentChapter + 1) + "/" + chapterCount + "章");
+        updateFooterStats();
+        syncSeekControlsIfReady();
     }
 
     private void onTapNextZone() {
@@ -669,6 +811,10 @@ public class EpubReadActivity extends AppCompatActivity {
         int vis = overlaysVisible ? View.VISIBLE : View.GONE;
         toolbar.setVisibility(vis);
         bottomBar.setVisibility(vis);
+        if (overlaysVisible) {
+            if (undoBar != null) undoBar.hide();
+            syncSeekControlsIfReady();
+        }
         updateSystemBarIcons();
     }
 
@@ -688,11 +834,9 @@ public class EpubReadActivity extends AppCompatActivity {
             @Override public CharSequence getCurrentPageText() { return tvContent.getText(); }
             @Override public void jumpToPosition(int chapterIndex, int offset) {
                 if (chapterIndex == currentChapter && rendered != null) {
-                    currentPage = findPageForOffset(pages, offset);
-                    renderCurrentPage();
-                    saveProgress();
+                    jumpWithinChapterWithUndo(offset);
                 } else {
-                    loadChapter(chapterIndex, offset, null);
+                    loadChapterWithUndo(chapterIndex, offset, null);
                 }
             }
             @Override public void onNotesChanged() { renderCurrentPage(); }
@@ -730,11 +874,9 @@ public class EpubReadActivity extends AppCompatActivity {
             searchHighlightChapter = hit.chapterIndex;
             searchHighlightOffset = hit.offsetInChapter;
             if (hit.chapterIndex == currentChapter && rendered != null) {
-                currentPage = findPageForOffset(pages, hit.offsetInChapter);
-                renderCurrentPage();
-                saveProgress();
+                jumpWithinChapterWithUndo(hit.offsetInChapter);
             } else {
-                loadChapter(hit.chapterIndex, hit.offsetInChapter, null);
+                loadChapterWithUndo(hit.chapterIndex, hit.offsetInChapter, null);
             }
         });
     }
@@ -752,9 +894,10 @@ public class EpubReadActivity extends AppCompatActivity {
                 return;
             }
             if (entry.chapterIndex == currentChapter && rendered != null) {
-                paginateRendered(0, entry.anchor, true);
+                jumpWithinChapterWithUndo(entry.anchor == null || entry.anchor.isEmpty()
+                        ? 0 : rendered.findAnchorOffset(entry.anchor));
             } else {
-                loadChapter(entry.chapterIndex, 0, entry.anchor);
+                loadChapterWithUndo(entry.chapterIndex, 0, entry.anchor);
             }
         });
     }
@@ -834,6 +977,204 @@ public class EpubReadActivity extends AppCompatActivity {
             }
         }
         return seq;
+    }
+
+    // --- 1.11.0 progress seek bar / footer estimate ---
+
+    private void setupSeekControls() {
+        progressSeekBar = findViewById(R.id.sb_reader_progress);
+        tvSeekPreview = findViewById(R.id.tv_seek_preview);
+        btnSeekChapter = findViewById(R.id.btn_seek_chapter);
+        btnSeekBook = findViewById(R.id.btn_seek_book);
+        if (progressSeekBar == null) return;
+        btnSeekChapter.setOnClickListener(v -> setSeekScope(false));
+        btnSeekBook.setOnClickListener(v -> setSeekScope(true));
+        progressSeekBar.setMax(1000);
+        progressSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (syncingSeekBar) return;
+                updateSeekPreview(progress);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+                trackingSeekBar = true;
+                updateSeekPreview(seekBar.getProgress());
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                trackingSeekBar = false;
+                commitSeek(seekBar.getProgress());
+            }
+        });
+        updateSeekScopeStyles();
+    }
+
+    private void setSeekScope(boolean bookScope) {
+        if (seekScopeBook == bookScope) return;
+        seekScopeBook = bookScope;
+        updateSeekScopeStyles();
+        syncSeekControlsIfReady();
+    }
+
+    private void updateSeekScopeStyles() {
+        if (btnSeekChapter == null || btnSeekBook == null) return;
+        int accent = getColor(R.color.archive_accent);
+        int secondary = getColor(R.color.archive_text_secondary);
+        btnSeekChapter.setTextColor(seekScopeBook ? secondary : accent);
+        btnSeekChapter.setTypeface(null, seekScopeBook ? Typeface.NORMAL : Typeface.BOLD);
+        btnSeekBook.setTextColor(seekScopeBook ? accent : secondary);
+        btnSeekBook.setTypeface(null, seekScopeBook ? Typeface.BOLD : Typeface.NORMAL);
+    }
+
+    private void syncSeekControlsIfReady() {
+        if (progressSeekBar == null || trackingSeekBar) return;
+        if (epubBook == null || rendered == null || pages.isEmpty() || chapterCount <= 0) {
+            updateSeekPreview(0);
+            return;
+        }
+        int value = computeSeekValue();
+        syncingSeekBar = true;
+        progressSeekBar.setProgress(value);
+        syncingSeekBar = false;
+        updateSeekPreview(value);
+    }
+
+    private int computeSeekValue() {
+        if (epubBook == null || chapterCount <= 0) return 0;
+        if (seekScopeBook) {
+            if (currentChapter >= chapterCount - 1 && !pages.isEmpty() && currentPage >= pages.size() - 1) {
+                return 1000;
+            }
+            int len = rendered != null ? rendered.text.length() : 0;
+            float within = len > 0 ? Math.max(0f, Math.min(1f, currentOffset() / (float) len)) : 0f;
+            float pos = (currentChapter + within) / (float) chapterCount;
+            return (int) Math.max(0L, Math.min(1000L, Math.round(pos * 1000f)));
+        }
+        int len = rendered != null ? rendered.text.length() : 0;
+        if (len <= 0) return 0;
+        return (int) Math.max(0L, Math.min(1000L, Math.round(currentOffset() * 1000.0 / len)));
+    }
+
+    private void updateSeekPreview(int progress) {
+        if (tvSeekPreview == null) return;
+        tvSeekPreview.setText(buildSeekPreview(progress));
+    }
+
+    private String buildSeekPreview(int progress) {
+        if (epubBook == null || chapterCount <= 0) return "拖动选择位置";
+        int clamped = Math.max(0, Math.min(1000, progress));
+        if (seekScopeBook) {
+            int ch = chapterForBookProgress(clamped);
+            String title = chapterTitleForDisplay(ch);
+            return "全书 " + Math.round(clamped / 10f) + "% · " + (ch + 1) + "/"
+                    + chapterCount + "章" + (title.isEmpty() ? "" : " · " + title);
+        }
+        int len = rendered != null ? rendered.text.length() : 0;
+        int pct = Math.round(clamped / 10f);
+        if (pages.isEmpty()) return "本章 " + pct + "%";
+        int targetOffset = Math.min(len, Math.round(len * clamped / 1000f));
+        int pageIdx = Math.max(0, Math.min(pages.size() - 1, findPageForOffset(pages, targetOffset)));
+        return "本章 " + pct + "% · 第 " + (pageIdx + 1) + "/" + pages.size() + " 页";
+    }
+
+    private int chapterForBookProgress(int clamped) {
+        int idx = (int) (clamped * (long) chapterCount / 1000L);
+        return Math.max(0, Math.min(chapterCount - 1, idx));
+    }
+
+    private float withinForBookProgress(int clamped, int chapterIndex) {
+        double pos = clamped * chapterCount / 1000.0;
+        double within = pos - chapterIndex;
+        if (clamped >= 1000 && chapterIndex == chapterCount - 1) within = 1.0;
+        return (float) Math.max(0.0, Math.min(1.0, within));
+    }
+
+    private String chapterTitleForDisplay(int chapterIndex) {
+        String title = "";
+        try {
+            if (flatToc != null && chapterIndex >= 0 && chapterIndex < flatToc.size()) {
+                title = flatToc.get(chapterIndex).displayTitle;
+            }
+        } catch (Throwable ignored) {
+        }
+        if ((title == null || title.isEmpty()) && epubBook != null) {
+            try {
+                title = epubBook.getChapter(chapterIndex).getTitle();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (title == null) return "";
+        title = title.trim().replace('\n', ' ');
+        if (title.length() > 10) title = title.substring(0, 10) + "…";
+        return title;
+    }
+
+    private long averageObservedChapterLength() {
+        long sum = 0L;
+        int count = 0;
+        for (Integer len : observedChapterLengths.values()) {
+            if (len != null && len > 0) {
+                sum += len;
+                count++;
+            }
+        }
+        if (count > 0) return Math.max(1L, sum / count);
+        int current = rendered != null ? rendered.text.length() : 0;
+        return Math.max(1L, current);
+    }
+
+    private void commitSeek(int progress) {
+        if (epubBook == null || chapterCount <= 0 || pages.isEmpty() || rendered == null) return;
+        int clamped = Math.max(0, Math.min(1000, progress));
+        int targetCh;
+        int targetOff;
+        if (seekScopeBook) {
+            targetCh = chapterForBookProgress(clamped);
+            float within = withinForBookProgress(clamped, targetCh);
+            int lenCur = rendered.text.length();
+            if (targetCh == currentChapter) {
+                targetOff = Math.round(lenCur * within);
+            } else if (clamped >= 1000) {
+                targetOff = Integer.MAX_VALUE / 2;
+            } else {
+                targetOff = Math.round(averageObservedChapterLength() * within);
+            }
+        } else {
+            targetCh = currentChapter;
+            int len = rendered.text.length();
+            targetOff = Math.round(len * clamped / 1000f);
+        }
+        if (overlaysVisible) toggleOverlays();
+        if (targetCh == currentChapter) {
+            jumpWithinChapterWithUndo(targetOff);
+        } else {
+            loadChapterWithUndo(targetCh, targetOff, null);
+        }
+    }
+
+    private void updateFooterStats() {
+        if (bookRecord == null || chapterCount <= 0 || tvFooterLeft == null) return;
+        int len = rendered != null ? rendered.text.length() : 0;
+        int off = currentOffset();
+        float perChapter = 100f / chapterCount;
+        float within = len > 0 ? Math.max(0f, Math.min(1f, off / (float) len)) : 0f;
+        float rawPct = currentChapter * perChapter + within * perChapter;
+        boolean finished = currentChapter >= chapterCount - 1 && !pages.isEmpty()
+                && currentPage >= pages.size() - 1;
+        int shownPct = finished ? 100 : Math.min(99, Math.round(rawPct));
+        boolean hasData = len > 0;
+        long remaining = 0L;
+        if (!finished && hasData) {
+            long avg = Math.max(len, averageObservedChapterLength());
+            long remCurrent = Math.max(0L, len - off);
+            long remOther = (long) Math.max(0, chapterCount - 1 - currentChapter) * avg;
+            remaining = remCurrent + remOther;
+        }
+        float mins = remaining / Math.max(1f, ReadingSpeedEstimator.getCharsPerMinute(this));
+        tvFooterLeft.setText(ReadingSpeedEstimator.formatProgressLine(shownPct, mins, hasData));
     }
 
     private int currentOffset() {

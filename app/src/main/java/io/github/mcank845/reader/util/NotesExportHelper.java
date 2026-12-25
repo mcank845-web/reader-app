@@ -16,12 +16,51 @@ import io.github.mcank845.reader.data.BookRecord;
 
 /**
  * Exports a book's notes and bookmarks to Markdown (.md) or plain text (.txt).
+ *
+ * 1.11.0: Context-aware overloads include up to 2 original sentences before and after each
+ * note/bookmark (TXT and EPUB). Legacy 3-argument methods stay source-compatible and export
+ * the same records without chapter context (used as fallback for PDF or unreadable files).
  */
 public final class NotesExportHelper {
     private NotesExportHelper() {
     }
 
+    public static String formatMarkdown(Context ctx,
+                                        BookRecord book,
+                                        List<BookNoteRecord> notes,
+                                        List<BookBookmarkRecord> bookmarks) {
+        if (ctx == null) return formatMarkdown(book, notes, bookmarks);
+        try (BookChapterTextProvider provider = BookChapterTextProvider.open(ctx, book)) {
+            return formatMarkdownInternal(book, notes, bookmarks, provider);
+        } catch (Throwable ignored) {
+            return formatMarkdown(book, notes, bookmarks);
+        }
+    }
+
+    public static String formatPlainText(Context ctx,
+                                         BookRecord book,
+                                         List<BookNoteRecord> notes,
+                                         List<BookBookmarkRecord> bookmarks) {
+        if (ctx == null) return formatPlainText(book, notes, bookmarks);
+        try (BookChapterTextProvider provider = BookChapterTextProvider.open(ctx, book)) {
+            return formatPlainTextInternal(book, notes, bookmarks, provider);
+        } catch (Throwable ignored) {
+            return formatPlainText(book, notes, bookmarks);
+        }
+    }
+
     public static String formatMarkdown(BookRecord book, List<BookNoteRecord> notes, List<BookBookmarkRecord> bookmarks) {
+        return formatMarkdownInternal(book, notes, bookmarks, null);
+    }
+
+    public static String formatPlainText(BookRecord book, List<BookNoteRecord> notes, List<BookBookmarkRecord> bookmarks) {
+        return formatPlainTextInternal(book, notes, bookmarks, null);
+    }
+
+    private static String formatMarkdownInternal(BookRecord book,
+                                                 List<BookNoteRecord> notes,
+                                                 List<BookBookmarkRecord> bookmarks,
+                                                 BookChapterTextProvider provider) {
         SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
         StringBuilder sb = new StringBuilder();
         sb.append("# 《").append(book.title).append("》笔记与书签\n\n");
@@ -34,7 +73,11 @@ public final class NotesExportHelper {
         } else {
             for (BookNoteRecord n : notes) {
                 sb.append("### ").append(n.chapterTitle.isEmpty() ? ("第 " + (n.chapterIndex + 1) + " 章") : n.chapterTitle).append("\n");
-                if (!n.quoteText.isEmpty()) {
+                NoteContextExtractor.ContextBlock ctxBlock =
+                        contextFor(provider, n.chapterIndex, n.startOffset, n.endOffset, n.quoteText);
+                if (ctxBlock != null && ctxBlock.available && !(ctxBlock.quote.isEmpty() && !ctxBlock.hasSurrounding())) {
+                    sb.append("**原文上下文：** ").append(renderMarkdownContext(ctxBlock)).append("\n\n");
+                } else if (!n.quoteText.isEmpty()) {
                     sb.append("> ").append(n.quoteText.replace("\n", "\n> ")).append("\n\n");
                 }
                 if (!n.noteText.isEmpty()) {
@@ -52,12 +95,20 @@ public final class NotesExportHelper {
                         .append(b.chapterTitle.isEmpty() ? ("第 " + (b.chapterIndex + 1) + " 章") : b.chapterTitle)
                         .append("**（").append(sdf.format(new Date(b.createdAt))).append("）：")
                         .append(b.snippet).append("\n");
+                NoteContextExtractor.ContextBlock ctxBlock =
+                        contextFor(provider, b.chapterIndex, b.offset, b.endOffset, b.snippet);
+                if (ctxBlock != null && ctxBlock.available && !(ctxBlock.quote.isEmpty() && !ctxBlock.hasSurrounding())) {
+                    sb.append("  - 原文上下文：").append(renderMarkdownContext(ctxBlock)).append("\n");
+                }
             }
         }
         return sb.toString();
     }
 
-    public static String formatPlainText(BookRecord book, List<BookNoteRecord> notes, List<BookBookmarkRecord> bookmarks) {
+    private static String formatPlainTextInternal(BookRecord book,
+                                                  List<BookNoteRecord> notes,
+                                                  List<BookBookmarkRecord> bookmarks,
+                                                  BookChapterTextProvider provider) {
         SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
         StringBuilder sb = new StringBuilder();
         sb.append("《").append(book.title).append("》笔记与书签\n");
@@ -69,6 +120,11 @@ public final class NotesExportHelper {
             for (BookNoteRecord n : notes) {
                 sb.append("[").append(n.chapterTitle.isEmpty() ? ("第 " + (n.chapterIndex + 1) + " 章") : n.chapterTitle).append("] ");
                 sb.append(sdf.format(new Date(n.createdAt))).append("\n");
+                NoteContextExtractor.ContextBlock ctxBlock =
+                        contextFor(provider, n.chapterIndex, n.startOffset, n.endOffset, n.quoteText);
+                if (ctxBlock != null && ctxBlock.available && !(ctxBlock.quote.isEmpty() && !ctxBlock.hasSurrounding())) {
+                    sb.append("原文上下文：").append(renderPlainContext(ctxBlock)).append("\n");
+                }
                 if (!n.quoteText.isEmpty()) {
                     sb.append("摘录：").append(n.quoteText).append("\n");
                 }
@@ -86,9 +142,45 @@ public final class NotesExportHelper {
                 sb.append("- ").append(b.chapterTitle.isEmpty() ? ("第 " + (b.chapterIndex + 1) + " 章") : b.chapterTitle)
                         .append("（").append(sdf.format(new Date(b.createdAt))).append("）: ")
                         .append(b.snippet).append("\n");
+                NoteContextExtractor.ContextBlock ctxBlock =
+                        contextFor(provider, b.chapterIndex, b.offset, b.endOffset, b.snippet);
+                if (ctxBlock != null && ctxBlock.available && !(ctxBlock.quote.isEmpty() && !ctxBlock.hasSurrounding())) {
+                    sb.append("  原文上下文：").append(renderPlainContext(ctxBlock)).append("\n");
+                }
             }
         }
         return sb.toString();
+    }
+
+    private static NoteContextExtractor.ContextBlock contextFor(BookChapterTextProvider provider,
+                                                                int chapterIndex,
+                                                                int start,
+                                                                int end,
+                                                                String fallback) {
+        if (provider == null) return null;
+        String chapterText = provider.getChapterText(chapterIndex);
+        if (chapterText == null || chapterText.isEmpty()) return null;
+        return NoteContextExtractor.extract(chapterText, start, end, fallback);
+    }
+
+    private static String renderMarkdownContext(NoteContextExtractor.ContextBlock block) {
+        StringBuilder line = new StringBuilder();
+        if (!block.before.isEmpty()) line.append(block.before);
+        if (!block.quote.isEmpty()) {
+            line.append("**").append(block.quote).append("**");
+        }
+        if (!block.after.isEmpty()) line.append(block.after);
+        return line.toString();
+    }
+
+    private static String renderPlainContext(NoteContextExtractor.ContextBlock block) {
+        StringBuilder line = new StringBuilder();
+        if (!block.before.isEmpty()) line.append(block.before);
+        if (!block.quote.isEmpty()) {
+            line.append("「").append(block.quote).append("」");
+        }
+        if (!block.after.isEmpty()) line.append(block.after);
+        return line.toString();
     }
 
     public static void writeToUri(Context ctx, Uri uri, String content) throws Exception {

@@ -103,6 +103,25 @@ public final class SystemBarsHelper {
     }
 
     /**
+     * 1.11.0: keeps a floating bottom view (e.g. the "回到上次位置" undo bar) above the
+     * navigation bar / gesture inset while preserving its design-time bottom margin.
+     */
+    public static void applyBottomFloatInset(View target) {
+        if (target == null) return;
+        if (!(target.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)) return;
+        final ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) target.getLayoutParams();
+        final int baseBottom = mlp.bottomMargin;
+        ViewCompat.setOnApplyWindowInsetsListener(target, (v, windowInsets) -> {
+            Insets insets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            mlp.bottomMargin = baseBottom + insets.bottom;
+            v.setLayoutParams(mlp);
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(target);
+    }
+
+    /**
      * For reader screens with full-bleed content background and overlay top/bottom bars.
      * Pads the content wrapper away from system bars/cutouts AND pads the overlay toolbar
      * and bottom control bar so interactive buttons never hide under system chrome.

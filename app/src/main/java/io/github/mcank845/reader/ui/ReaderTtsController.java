@@ -71,6 +71,11 @@ public final class ReaderTtsController implements TtsPlaybackService.Listener {
         TtsPlaybackService.setListener(null);
     }
 
+    /** 1.11.0: true while this book's TTS session is active (playing or paused); volume keys pass through. */
+    public boolean isTtsActive() {
+        return currentState != null && currentState.active && currentState.bookId == host.getTtsBookId();
+    }
+
     public void triggerStart() {
         boolean systemEngine = AppPrefs.TTS_ENGINE_SYSTEM.equals(AppPrefs.getTtsEngine(activity));
         String baseUrl = AppPrefs.getTtsBaseUrl(activity);
