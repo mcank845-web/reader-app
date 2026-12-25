@@ -3,118 +3,163 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="4dp"
-    android:background="?attr/selectableItemBackground"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingStart="4dp"
-    android:paddingEnd="4dp"
-    android:paddingTop="10dp"
-    android:paddingBottom="10dp">
+    android:orientation="vertical">
 
-    <!-- Rounded portrait cover thumbnail -->
+    <!-- 1.10.0 widened row block (104dp): personalized full-row background + 54x72 cover + text + more button -->
     <com.google.android.material.card.MaterialCardView
-        android:layout_width="54dp"
-        android:layout_height="72dp"
-        app:cardBackgroundColor="@color/archive_surface"
-        app:cardCornerRadius="8dp"
+        android:id="@+id/row_card"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/bookshelf_row_height"
+        android:clickable="true"
+        android:focusable="true"
+        app:cardBackgroundColor="@android:color/transparent"
+        app:cardCornerRadius="@dimen/bookshelf_row_corner"
         app:cardElevation="0dp"
-        app:strokeColor="@color/archive_stroke"
-        app:strokeWidth="0.75dp">
+        app:rippleColor="@color/archive_ripple">
 
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent">
 
+            <!-- Full-row personalized background (independent from the 54x72 cover) -->
             <ImageView
-                android:id="@+id/iv_cover"
+                android:id="@+id/iv_personal_bg"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:contentDescription="封面"
-                android:scaleType="centerCrop" />
+                android:contentDescription="@null"
+                android:scaleType="centerCrop"
+                android:visibility="gone" />
 
-            <!-- Typographic dark placeholder when no cover image is set -->
+            <!-- Semi-transparent scrim keeps title/subtitle/more button readable over any image -->
+            <View
+                android:id="@+id/view_personal_scrim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/archive_personal_scrim"
+                android:visibility="gone" />
+
             <LinearLayout
-                android:id="@+id/cover_placeholder"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="@color/archive_surface"
-                android:gravity="center"
-                android:orientation="vertical"
-                android:padding="5dp">
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingEnd="4dp">
 
-                <TextView
-                    android:id="@+id/tv_cover_title"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:gravity="center_vertical"
-                    android:lineSpacingExtra="1dp"
-                    android:maxLines="3"
-                    android:textColor="@color/archive_text_primary"
-                    android:textSize="9sp"
-                    android:textStyle="bold" />
+                <!-- Rounded portrait cover thumbnail (54x72 unchanged) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="54dp"
+                    android:layout_height="72dp"
+                    app:cardBackgroundColor="@color/archive_surface"
+                    app:cardCornerRadius="8dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/archive_stroke"
+                    app:strokeWidth="0.75dp">
 
-                <TextView
-                    android:id="@+id/tv_format_badge"
-                    android:layout_width="match_parent"
+                    <FrameLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent">
+
+                        <ImageView
+                            android:id="@+id/iv_cover"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:contentDescription="封面"
+                            android:scaleType="centerCrop" />
+
+                        <!-- Typographic dark placeholder when no cover image is set -->
+                        <LinearLayout
+                            android:id="@+id/cover_placeholder"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@color/archive_surface"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            android:padding="5dp">
+
+                            <TextView
+                                android:id="@+id/tv_cover_title"
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:gravity="center_vertical"
+                                android:lineSpacingExtra="1dp"
+                                android:maxLines="3"
+                                android:textColor="@color/archive_text_primary"
+                                android:textSize="9sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tv_format_badge"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="TXT"
+                                android:textColor="@color/archive_text_muted"
+                                android:textSize="8sp" />
+                        </LinearLayout>
+                    </FrameLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <LinearLayout
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:text="TXT"
-                    android:textColor="@color/archive_text_muted"
-                    android:textSize="8sp" />
+                    android:layout_marginStart="14dp"
+                    android:layout_marginEnd="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tv_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:textColor="@color/archive_text_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_subtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="@color/archive_text_secondary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <!-- Right-side circular "…" button (40x40 unchanged) -->
+                <ImageButton
+                    android:id="@+id/btn_more"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/bg_circle_btn"
+                    android:contentDescription="更多操作"
+                    android:padding="9dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_more_horiz"
+                    app:tint="@color/archive_text_secondary" />
+
+                <!-- Checkbox shown in multi-select mode -->
+                <ImageView
+                    android:id="@+id/iv_select"
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="6dp"
+                    android:contentDescription="选中"
+                    android:src="@drawable/ic_circle_outline"
+                    android:visibility="gone" />
             </LinearLayout>
         </FrameLayout>
     </com.google.android.material.card.MaterialCardView>
 
-    <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="14dp"
-        android:layout_marginEnd="10dp"
-        android:layout_weight="1"
-        android:orientation="vertical">
-
-        <TextView
-            android:id="@+id/tv_title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:textColor="@color/archive_text_primary"
-            android:textSize="16sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tv_subtitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/archive_text_secondary"
-            android:textSize="12sp" />
-    </LinearLayout>
-
-    <!-- Right-side circular "…" button -->
-    <ImageButton
-        android:id="@+id/btn_more"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="@drawable/bg_circle_btn"
-        android:contentDescription="更多操作"
-        android:padding="9dp"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_more_horiz"
-        app:tint="@color/archive_text_secondary" />
-
-    <!-- Checkbox shown in multi-select mode -->
-    <ImageView
-        android:id="@+id/iv_select"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
-        android:layout_marginEnd="6dp"
-        android:contentDescription="选中"
-        android:src="@drawable/ic_circle_outline"
-        android:visibility="gone" />
+    <!-- Thin carbon-black divider between adjacent shelf rows -->
+    <View
+        android:id="@+id/view_row_divider"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/bookshelf_row_divider_height"
+        android:layout_marginTop="@dimen/bookshelf_row_gap"
+        android:background="@color/archive_row_separator" />
 </LinearLayout>

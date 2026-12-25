@@ -240,6 +240,7 @@ public final class BookImporter {
     public static void deleteBookFiles(Context context, BookRecord book) {
         if (context != null && book != null) {
             CoverManager.deleteAllForBook(context, book.id);
+            CoverManager.deletePersonalCoverFile(context, book.personalCoverPath);
         }
         deleteBookFiles(book);
     }

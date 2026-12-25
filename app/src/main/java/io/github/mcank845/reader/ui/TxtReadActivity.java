@@ -31,6 +31,7 @@ import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.data.AppPrefs;
 import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
+import io.github.mcank845.reader.data.ReadingPositionStore;
 import io.github.mcank845.reader.data.ReadingStatsTracker;
 import io.github.mcank845.reader.util.BookRouter;
 import io.github.mcank845.reader.util.ReaderBackgroundController;
@@ -142,6 +143,14 @@ public class TxtReadActivity extends AppCompatActivity {
             @Override public int getCurrentPageStart() {
                 return pages.isEmpty() ? 0 : pages.get(Math.max(0, Math.min(currentPage, pages.size() - 1))).start;
             }
+            @Override public CharSequence getCurrentChapterText() { return currentChapterText; }
+            @Override public void onReadAloudSelection(int absStart, int absEnd, String selected) {
+                if (book == null) return;
+                String chTitle = (index != null && currentChapter >= 0 && currentChapter < index.chapters.size())
+                        ? index.chapters.get(currentChapter).title : "";
+                ReaderTtsController.startFromSelection(TxtReadActivity.this, book.id, book.title,
+                        currentChapter, chTitle, currentChapterText, absStart, absEnd);
+            }
             @Override public void onTapPrev() { onTapPrevZone(); }
             @Override public void onTapCenter() { toggleOverlays(); }
             @Override public void onTapNext() { onTapNextZone(); }
@@ -212,8 +221,9 @@ public class TxtReadActivity extends AppCompatActivity {
         });
         ttsController.attach();
 
-        currentChapter = book.progressChapter;
-        pendingOffset = book.progressOffset;
+        ReadingPositionStore.Position initialPos = ReadingPositionStore.resolveInitial(this, book);
+        currentChapter = initialPos.chapter;
+        pendingOffset = initialPos.offset;
 
         applyStyle();
         tvContent.post(this::loadIndexAndOpen);
@@ -380,6 +390,7 @@ public class TxtReadActivity extends AppCompatActivity {
         TextPaint paint = new TextPaint(tvContent.getPaint());
         float spacing = AppPrefs.getLineSpacing(this);
         final String textCopy = currentChapterText;
+        final boolean hadRenderedPage = hasRenderedPage;
         executor.execute(() -> {
             List<TextPaginator.PageSpan> computed = TextPaginator.paginate(textCopy, w, h, paint, spacing);
             int targetPage = TextPaginator.findPageForOffset(computed, targetOffset);
@@ -390,6 +401,12 @@ public class TxtReadActivity extends AppCompatActivity {
                 renderCurrentPage(countPageTurn);
                 if (countPageTurn) {
                     trackPageTurn();
+                }
+                // Style/line-spacing/rotation/background/theme repagination: persist the exact
+                // anchor offset so progress never drifts or gets lost.
+                if (hadRenderedPage) {
+                    int savedOff = targetOffset >= textCopy.length() ? textCopy.length() : Math.max(0, targetOffset);
+                    saveProgressAt(savedOff);
                 }
             });
         });
@@ -616,11 +633,52 @@ public class TxtReadActivity extends AppCompatActivity {
         if (book == null || index == null || index.chapters.isEmpty()) {
             return;
         }
-        final int ch = currentChapter;
-        final int off = currentOffset();
+        int pctOffset = currentOffset();
+        long chapterStart = 0L;
+        long chapterLen = Math.max(1, currentChapterText.length());
+        int ch = Math.max(0, Math.min(currentChapter, index.chapters.size() - 1));
+        try {
+            TxtEngine.Chapter chapter = index.chapters.get(ch);
+            chapterStart = Math.max(0L, chapter.startChar);
+            chapterLen = Math.max(1L, chapter.endChar - chapter.startChar);
+        } catch (Throwable ignored) {
+        }
+        float percent = computePercent(ch, pctOffset, chapterStart, chapterLen);
+        saveProgressInternal(ch, pctOffset, percent);
+    }
+
+    /** Saves an explicit chapter offset (used after repagination to preserve the exact anchor). */
+    private void saveProgressAt(int offset) {
+        if (book == null || index == null || index.chapters.isEmpty()) return;
+        int ch = Math.max(0, Math.min(currentChapter, index.chapters.size() - 1));
+        int safeOff = Math.max(0, Math.min(offset, Math.max(0, currentChapterText.length())));
+        long chapterStart = 0L;
+        long chapterLen = Math.max(1L, currentChapterText.length());
+        try {
+            TxtEngine.Chapter chapter = index.chapters.get(ch);
+            chapterStart = Math.max(0L, chapter.startChar);
+            chapterLen = Math.max(1L, chapter.endChar - chapter.startChar);
+        } catch (Throwable ignored) {
+        }
+        saveProgressInternal(ch, safeOff, computePercent(ch, safeOff, chapterStart, chapterLen));
+    }
+
+    private float computePercent(int chapterIndex, int offsetInChapter, long chapterStart, long chapterLen) {
+        if (index == null || index.chapters.isEmpty()) return 0f;
+        long total = Math.max(1L, index.totalChars);
+        long inChapter = Math.max(0L, Math.min(offsetInChapter, chapterLen));
+        float pct = (chapterStart + inChapter) * 100f / total;
+        if (chapterIndex >= index.chapters.size() - 1 && !pages.isEmpty()
+                && currentPage >= pages.size() - 1) {
+            pct = 100f;
+        }
+        return Math.max(0f, Math.min(100f, pct));
+    }
+
+    private void saveProgressInternal(int ch, int off, float percent) {
         final String label = index.chapters.get(Math.max(0, Math.min(ch, index.chapters.size() - 1))).title;
         final long id = book.id;
-        // Write synchronously on background or safe caller thread so onPause persists immediately.
-        db.updateProgress(id, ch, off, label);
+        // SQLite + synchronous SharedPreferences journal: onPause/page-turn/chapter-change safe.
+        ReadingPositionStore.save(this, id, ch, off, label, percent);
     }
 }

@@ -32,6 +32,7 @@ import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.data.AppPrefs;
 import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
+import io.github.mcank845.reader.data.ReadingPositionStore;
 import io.github.mcank845.reader.data.ReadingStatsTracker;
 import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
@@ -82,11 +83,12 @@ public class PdfReadActivity extends AppCompatActivity {
         tvPageIndicator = findViewById(R.id.tv_pdf_page_indicator);
         toolbar = findViewById(R.id.reader_toolbar);
         bottomBar = findViewById(R.id.reader_bottom_bar);
-        SystemBarsHelper.applyReaderInsets(
+        SystemBarsHelper.applyPdfReaderInsets(
                 findViewById(R.id.pdf_root),
                 findViewById(R.id.pdf_content_wrapper),
                 toolbar,
-                bottomBar);
+                bottomBar,
+                findViewById(R.id.pdf_page_bar));
 
         toolbar.setTitle(bookRecord.title);
         toolbar.setNavigationOnClickListener(v -> finish());
@@ -125,7 +127,8 @@ public class PdfReadActivity extends AppCompatActivity {
         findViewById(R.id.btn_next_page).setOnClickListener(v -> turnNextPage());
         findViewById(R.id.btn_jump_page).setOnClickListener(v -> showJumpDialog());
 
-        currentPage = bookRecord.progressChapter;
+        ReadingPositionStore.Position initialPos = ReadingPositionStore.resolveInitial(this, bookRecord);
+        currentPage = initialPos.chapter;
         pdfCanvas.post(this::openPdf);
     }
 
@@ -364,7 +367,10 @@ public class PdfReadActivity extends AppCompatActivity {
 
     private void saveProgress() {
         if (bookRecord == null || pageCount == 0) return;
-        String label = "第 " + (currentPage + 1) + "/" + pageCount + " 页";
-        db.updateProgress(bookRecord.id, currentPage, 0, label);
+        int safePage = Math.max(0, Math.min(currentPage, pageCount - 1));
+        String label = "第 " + (safePage + 1) + "/" + pageCount + " 页";
+        float percent = (safePage + 1) * 100f / pageCount;
+        ReadingPositionStore.save(this, bookRecord.id, safePage, 0, label,
+                Math.max(0f, Math.min(100f, percent)));
     }
 }

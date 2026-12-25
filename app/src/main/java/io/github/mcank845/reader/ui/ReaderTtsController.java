@@ -72,11 +72,11 @@ public final class ReaderTtsController implements TtsPlaybackService.Listener {
     }
 
     public void triggerStart() {
+        boolean systemEngine = AppPrefs.TTS_ENGINE_SYSTEM.equals(AppPrefs.getTtsEngine(activity));
         String baseUrl = AppPrefs.getTtsBaseUrl(activity);
-        if (baseUrl == null || baseUrl.trim().isEmpty()) {
-            Toast.makeText(activity, "请先在设置中配置语音接口 Base URL", Toast.LENGTH_SHORT).show();
-            activity.startActivity(new Intent(activity, SettingsActivity.class));
-            return;
+        if (!systemEngine && (baseUrl == null || baseUrl.trim().isEmpty())) {
+            // 1.10.0: no endpoint/key configured -> let the service transparently use system TTS.
+            Toast.makeText(activity, "未配置语音接口，将使用系统 TTS 朗读", Toast.LENGTH_SHORT).show();
         }
         host.startTtsFromCurrentPage();
     }
@@ -148,6 +148,38 @@ public final class ReaderTtsController implements TtsPlaybackService.Listener {
         }
         int startIdx = TtsSplitter.findSegmentIndexAtOffset(segs, currentPageStartOffset);
         TtsPlaybackService.startChapter(activity, bookId, bookTitle, chapterIndex, chapterTitle, segs, startIdx);
+    }
+
+    /**
+     * Starts reading aloud only the selected range of the current chapter (1.10.0 selection menu).
+     * Segments keep absolute chapter offsets so the existing highlight/callback logic works.
+     */
+    public static void startFromSelection(android.content.Context ctx, long bookId, String bookTitle,
+                                          int chapterIndex, String chapterTitle,
+                                          CharSequence chapterText, int absStart, int absEnd) {
+        if (ctx == null || chapterText == null) return;
+        int len = chapterText.length();
+        int start = Math.max(0, Math.min(absStart, len));
+        int end = Math.max(0, Math.min(absEnd, len));
+        if (end <= start) {
+            Toast.makeText(ctx, "请先选择要朗读的文本", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CharSequence selected = chapterText.subSequence(start, end);
+        List<TtsSplitter.Segment> raw = TtsSplitter.split(selected);
+        List<TtsSplitter.Segment> segs = new java.util.ArrayList<>();
+        for (TtsSplitter.Segment s : raw) {
+            int sStart = Math.max(0, Math.min(start + s.start, len));
+            int sEnd = Math.max(0, Math.min(start + s.end, len));
+            if (sEnd > sStart) {
+                segs.add(new TtsSplitter.Segment(sStart, sEnd, s.text));
+            }
+        }
+        if (segs.isEmpty()) {
+            Toast.makeText(ctx, "所选内容没有可朗读的文字", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        TtsPlaybackService.startChapter(ctx, bookId, bookTitle, chapterIndex, chapterTitle, segs, 0);
     }
 
     private int findPageForOffset(int offset) {

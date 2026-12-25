@@ -179,4 +179,91 @@ public final class SystemBarsHelper {
         });
         ViewCompat.requestApplyInsets(root);
     }
+
+    /**
+     * 1.10.0 PDF reader insets: applies WindowInsets (systemBars + displayCutout +
+     * mandatorySystemGestures + tappableElement) directly so the bottom page-indicator bar and
+     * floating control bar always clear the Android 15 gesture capsule / 3-button nav under
+     * targetSdk 35 edge-to-edge. The page bar's background extends to the screen bottom while
+     * its text is padded above the safe area.
+     */
+    public static void applyPdfReaderInsets(View root, View contentWrapper, View overlayToolbar,
+                                            View overlayBottomBar, View bottomPageBar) {
+        final int cLeft = contentWrapper.getPaddingLeft();
+        final int cTop = contentWrapper.getPaddingTop();
+        final int cRight = contentWrapper.getPaddingRight();
+        final int cBottom = contentWrapper.getPaddingBottom();
+
+        final int tLeft = overlayToolbar.getPaddingLeft();
+        final int tTop = overlayToolbar.getPaddingTop();
+        final int tRight = overlayToolbar.getPaddingRight();
+        final int tHeight = overlayToolbar.getLayoutParams().height;
+        final ViewGroup.MarginLayoutParams tMlp =
+                overlayToolbar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams
+                        ? (ViewGroup.MarginLayoutParams) overlayToolbar.getLayoutParams() : null;
+        final int tBaseMarginTop = tMlp == null ? 0 : tMlp.topMargin;
+        final int tBaseMarginLeft = tMlp == null ? 0 : tMlp.leftMargin;
+        final int tBaseMarginRight = tMlp == null ? 0 : tMlp.rightMargin;
+
+        final int bLeft = overlayBottomBar.getPaddingLeft();
+        final int bBottom = overlayBottomBar.getPaddingBottom();
+        final int bRight = overlayBottomBar.getPaddingRight();
+        final ViewGroup.MarginLayoutParams bMlp =
+                overlayBottomBar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams
+                        ? (ViewGroup.MarginLayoutParams) overlayBottomBar.getLayoutParams() : null;
+        final int bBaseMarginBottom = bMlp == null ? 0 : bMlp.bottomMargin;
+        final int bBaseMarginLeft = bMlp == null ? 0 : bMlp.leftMargin;
+        final int bBaseMarginRight = bMlp == null ? 0 : bMlp.rightMargin;
+
+        final int pLeft = bottomPageBar == null ? 0 : bottomPageBar.getPaddingLeft();
+        final int pTop = bottomPageBar == null ? 0 : bottomPageBar.getPaddingTop();
+        final int pRight = bottomPageBar == null ? 0 : bottomPageBar.getPaddingRight();
+        final int pBottom = bottomPageBar == null ? 0 : bottomPageBar.getPaddingBottom();
+
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout());
+            Insets gestures = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures());
+            Insets tappable = windowInsets.getInsets(WindowInsetsCompat.Type.tappableElement());
+            int safeBottom = Math.max(bars.bottom, Math.max(gestures.bottom, tappable.bottom));
+            int safeTop = bars.top;
+            int safeLeft = Math.max(bars.left, Math.max(gestures.left, tappable.left));
+            int safeRight = Math.max(bars.right, Math.max(gestures.right, tappable.right));
+
+            contentWrapper.setPadding(
+                    cLeft + safeLeft,
+                    cTop + safeTop,
+                    cRight + safeRight,
+                    cBottom);
+            if (bottomPageBar != null) {
+                bottomPageBar.setPadding(pLeft + safeLeft, pTop, pRight + safeRight,
+                        pBottom + safeBottom);
+            }
+            if (tMlp != null) {
+                tMlp.topMargin = tBaseMarginTop + safeTop;
+                tMlp.leftMargin = tBaseMarginLeft + safeLeft;
+                tMlp.rightMargin = tBaseMarginRight + safeRight;
+                overlayToolbar.setLayoutParams(tMlp);
+            } else {
+                overlayToolbar.setPadding(tLeft + safeLeft, tTop + safeTop, tRight + safeRight,
+                        overlayToolbar.getPaddingBottom());
+                if (tHeight > 0) {
+                    ViewGroup.LayoutParams lp = overlayToolbar.getLayoutParams();
+                    lp.height = tHeight + safeTop;
+                    overlayToolbar.setLayoutParams(lp);
+                }
+            }
+            if (bMlp != null) {
+                bMlp.bottomMargin = bBaseMarginBottom + safeBottom;
+                bMlp.leftMargin = bBaseMarginLeft + safeLeft;
+                bMlp.rightMargin = bBaseMarginRight + safeRight;
+                overlayBottomBar.setLayoutParams(bMlp);
+            } else {
+                overlayBottomBar.setPadding(bLeft + safeLeft, overlayBottomBar.getPaddingTop(),
+                        bRight + safeRight, bBottom + safeBottom);
+            }
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(root);
+    }
 }

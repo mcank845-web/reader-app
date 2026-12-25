@@ -72,6 +72,11 @@
             android:name=".ui.AboutActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".ui.PersonalCoverCropActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
         <service
             android:name=".service.TomatoService"
             android:exported="false"

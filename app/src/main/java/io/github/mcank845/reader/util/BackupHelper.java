@@ -16,12 +16,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -37,15 +41,37 @@ import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
 import io.github.mcank845.reader.data.CoverHistoryRecord;
 import io.github.mcank845.reader.data.FolderRecord;
+import io.github.mcank845.reader.data.ReadingPositionStore;
 import io.github.mcank845.reader.data.ReadingSessionRecord;
 
 /**
  * Versioned ZIP backup and restore for bookshelf, folders, reading progress, covers,
- * notes, bookmarks, reading_sessions (schema v2) and reader preferences.
+ * notes, bookmarks, reading_sessions (schema v2), personalized shelf covers and reader prefs.
+ *
+ * 1.10.0 hardening:
+ * - Zip Slip protection: rejects "..", absolute paths, drive letters, backslashes and validates
+ *   canonical paths under the temp extraction root.
+ * - Entry count and uncompressed size limits protect against zip bombs.
+ * - Manifest v2 stores manifestVersion + SHA-256 checksums for every entry.
+ * - Restore validates the whole package before touching data and rolls back DB, prefs and
+ *   newly copied files atomically on any failure.
+ * - TTS API key and downloader cookies are NEVER exported; prefs use a strict whitelist.
  */
 public final class BackupHelper {
     public static final int SCHEMA_VERSION = 2;
+    public static final int MANIFEST_VERSION = 2;
     private static final String MANIFEST_ENTRY = "backup_manifest.json";
+
+    public static final int MAX_ENTRY_COUNT = 5000;
+    public static final long MAX_SINGLE_ENTRY_BYTES = 512L * 1024L * 1024L;
+    public static final long MAX_TOTAL_UNCOMPRESSED_BYTES = 1024L * 1024L * 1024L;
+
+    public enum ConflictPolicy {
+        /** Keep existing books; dedup by sha256 / folder name / reading-session key. */
+        MERGE,
+        /** Clear existing shelf first, then restore the backup exactly. */
+        OVERWRITE
+    }
 
     public static final class BackupSummary {
         public final int bookCount;
@@ -81,6 +107,10 @@ public final class BackupHelper {
         return "阅读器备份-" + ts + ".zip";
     }
 
+    // ---------------------------------------------------------------------
+    // Export
+    // ---------------------------------------------------------------------
+
     public static BackupSummary exportBackup(Context ctx, Uri targetUri) throws Exception {
         BookDatabaseHelper db = BookDatabaseHelper.getInstance(ctx);
         List<FolderRecord> folders = db.listFolders();
@@ -88,12 +118,15 @@ public final class BackupHelper {
 
         JSONObject root = new JSONObject();
         root.put("schemaVersion", SCHEMA_VERSION);
+        root.put("manifestVersion", MANIFEST_VERSION);
         root.put("appVersion", BuildConfig.VERSION_NAME);
         root.put("createdAt", System.currentTimeMillis());
 
+        // Strict whitelist: never export ttsApiKey, tomatoPassword, WebView/downloader cookies.
         JSONObject prefsJson = new JSONObject();
         prefsJson.put("themeMode", AppPrefs.getThemeMode(ctx));
         prefsJson.put("sortMode", AppPrefs.getSortMode(ctx));
+        prefsJson.put("filterMode", AppPrefs.getFilterMode(ctx));
         prefsJson.put("fontSizeSp", AppPrefs.getFontSizeSp(ctx));
         prefsJson.put("lineSpacing", AppPrefs.getLineSpacing(ctx));
         prefsJson.put("fontFamily", AppPrefs.getFontFamily(ctx));
@@ -104,21 +137,31 @@ public final class BackupHelper {
         prefsJson.put("ttsModel", AppPrefs.getTtsModel(ctx));
         prefsJson.put("ttsVoice", AppPrefs.getTtsVoice(ctx));
         prefsJson.put("ttsSpeed", AppPrefs.getTtsSpeed(ctx));
+        prefsJson.put("ttsEngine", AppPrefs.getTtsEngine(ctx));
         root.put("prefs", prefsJson);
 
-        JSONArray foldersArr = new JSONArray();
-        for (FolderRecord f : folders) {
-            JSONObject fj = new JSONObject();
-            fj.put("id", f.id);
-            fj.put("name", f.name);
-            fj.put("createdAt", f.createdAt);
-            foldersArr.put(fj);
-        }
-        root.put("folders", foldersArr);
+        JSONObject checksums = new JSONObject();
 
-        try (OutputStream os = ctx.getContentResolver().openOutputStream(targetUri);
+        OutputStream openedOs = ctx.getContentResolver().openOutputStream(targetUri);
+        if (openedOs == null) throw new IOException("无法写入目标备份文件");
+        try (OutputStream os = openedOs;
              ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(os))) {
-            if (os == null) throw new IOException("无法写入目标备份文件");
+
+            JSONArray foldersArr = new JSONArray();
+            for (FolderRecord f : folders) {
+                JSONObject fj = new JSONObject();
+                fj.put("id", f.id);
+                fj.put("name", f.name);
+                fj.put("createdAt", f.createdAt);
+                if (f.personalCoverPath != null && new File(f.personalCoverPath).isFile()) {
+                    File pf = new File(f.personalCoverPath);
+                    String entry = "personal_covers/folder_" + f.id + "_" + safeEntryLeaf(pf.getName());
+                    writeFileEntry(zos, entry, pf, checksums);
+                    fj.put("zipPersonalCoverEntry", entry);
+                }
+                foldersArr.put(fj);
+            }
+            root.put("folders", foldersArr);
 
             JSONArray booksArr = new JSONArray();
             for (BookRecord b : books) {
@@ -133,29 +176,38 @@ public final class BackupHelper {
                 bj.put("progressChapter", b.progressChapter);
                 bj.put("progressOffset", b.progressOffset);
                 bj.put("progressLabel", b.progressLabel);
+                bj.put("progressPercent", b.progressPercent);
+                bj.put("readingStatus", b.readingStatus);
                 bj.put("lastReadAt", b.lastReadAt);
                 bj.put("addedAt", b.addedAt);
                 bj.put("folderId", b.folderId == null ? JSONObject.NULL : b.folderId);
 
                 if (b.filePath != null && new File(b.filePath).isFile()) {
                     File f = new File(b.filePath);
-                    String zipBookEntry = "books/" + b.id + "_" + f.getName();
-                    writeFileEntry(zos, zipBookEntry, f);
+                    String zipBookEntry = "books/" + b.id + "_" + safeEntryLeaf(f.getName());
+                    writeFileEntry(zos, zipBookEntry, f, checksums);
                     bj.put("zipBookEntry", zipBookEntry);
                 }
 
                 if (b.coverPath != null && new File(b.coverPath).isFile()) {
                     File cf = new File(b.coverPath);
-                    String zipCoverEntry = "covers/" + b.id + "_active_" + cf.getName();
-                    writeFileEntry(zos, zipCoverEntry, cf);
+                    String zipCoverEntry = "covers/" + b.id + "_active_" + safeEntryLeaf(cf.getName());
+                    writeFileEntry(zos, zipCoverEntry, cf, checksums);
                     bj.put("zipCoverEntry", zipCoverEntry);
                 }
 
                 if (b.originalCoverPath != null && new File(b.originalCoverPath).isFile()) {
                     File ocf = new File(b.originalCoverPath);
-                    String zipOrigEntry = "covers/" + b.id + "_orig_" + ocf.getName();
-                    writeFileEntry(zos, zipOrigEntry, ocf);
+                    String zipOrigEntry = "covers/" + b.id + "_orig_" + safeEntryLeaf(ocf.getName());
+                    writeFileEntry(zos, zipOrigEntry, ocf, checksums);
                     bj.put("zipOriginalCoverEntry", zipOrigEntry);
+                }
+
+                if (b.personalCoverPath != null && new File(b.personalCoverPath).isFile()) {
+                    File pcf = new File(b.personalCoverPath);
+                    String entry = "personal_covers/book_" + b.id + "_" + safeEntryLeaf(pcf.getName());
+                    writeFileEntry(zos, entry, pcf, checksums);
+                    bj.put("zipPersonalCoverEntry", entry);
                 }
 
                 List<CoverHistoryRecord> history = db.listCoverHistory(b.id);
@@ -164,8 +216,8 @@ public final class BackupHelper {
                     CoverHistoryRecord hr = history.get(hi);
                     if (hr.coverPath != null && new File(hr.coverPath).isFile()) {
                         File hf = new File(hr.coverPath);
-                        String entry = "covers/" + b.id + "_hist_" + hi + "_" + hf.getName();
-                        writeFileEntry(zos, entry, hf);
+                        String entry = "covers/" + b.id + "_hist_" + hi + "_" + safeEntryLeaf(hf.getName());
+                        writeFileEntry(zos, entry, hf, checksums);
                         JSONObject hj = new JSONObject();
                         hj.put("entry", entry);
                         hj.put("label", hr.label);
@@ -229,12 +281,14 @@ public final class BackupHelper {
             if (!bgPath.isEmpty() && ReaderBackgroundController.isInBgDir(ctx, bgPath)) {
                 File bgFile = new File(bgPath);
                 if (bgFile.isFile()) {
-                    String bgEntry = "reader_bg/" + bgFile.getName();
-                    writeFileEntry(zos, bgEntry, bgFile);
+                    String bgEntry = "reader_bg/" + safeEntryLeaf(bgFile.getName());
+                    writeFileEntry(zos, bgEntry, bgFile, checksums);
                     prefsJson.put("readerBgEntry", bgEntry);
                 }
             }
 
+            root.put("entryCount", checksums.length());
+            root.put("checksums", checksums);
             zos.putNextEntry(new ZipEntry(MANIFEST_ENTRY));
             zos.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
             zos.closeEntry();
@@ -243,76 +297,238 @@ public final class BackupHelper {
         }
     }
 
+    // ---------------------------------------------------------------------
+    // Restore
+    // ---------------------------------------------------------------------
+
     public static RestoreSummary restoreBackup(Context ctx, Uri sourceUri, boolean overwriteExisting) throws Exception {
+        return restoreBackup(ctx, sourceUri, overwriteExisting ? ConflictPolicy.OVERWRITE : ConflictPolicy.MERGE);
+    }
+
+    public static RestoreSummary restoreBackup(Context ctx, Uri sourceUri, ConflictPolicy policy) throws Exception {
+        final ConflictPolicy effectivePolicy = policy == null ? ConflictPolicy.MERGE : policy;
         File tmpDir = new File(ctx.getCacheDir(), "restore_tmp_" + System.currentTimeMillis());
         if (!tmpDir.mkdirs() && !tmpDir.exists()) {
             throw new IOException("无法创建临时解压目录");
         }
         try {
-            try (InputStream is = ctx.getContentResolver().openInputStream(sourceUri);
-                 ZipInputStream zis = new ZipInputStream(new BufferedInputStream(is))) {
-                if (is == null) throw new IOException("无法读取备份文件");
-                ZipEntry entry;
-                while ((entry = zis.getNextEntry()) != null) {
-                    if (entry.isDirectory()) continue;
-                    String name = entry.getName();
-                    File out = new File(tmpDir, name);
-                    if (!out.getCanonicalPath().startsWith(tmpDir.getCanonicalPath())) {
-                        throw new IOException("非法备份路径: " + name);
-                    }
-                    File parent = out.getParentFile();
-                    if (parent != null && !parent.exists()) parent.mkdirs();
-                    try (FileOutputStream fos = new FileOutputStream(out)) {
-                        byte[] buf = new byte[8192];
-                        int n;
-                        while ((n = zis.read(buf)) != -1) {
-                            fos.write(buf, 0, n);
-                        }
-                    }
-                }
-            }
+            Map<String, String> extractedChecksums = new LinkedHashMap<>();
+            extractBackupSafely(ctx, sourceUri, tmpDir, extractedChecksums);
 
-            File manifestFile = new File(tmpDir, MANIFEST_ENTRY);
+            File manifestFile = safeResolve(tmpDir, MANIFEST_ENTRY);
             if (!manifestFile.isFile()) {
                 throw new IOException("无效备份包：缺少 " + MANIFEST_ENTRY);
             }
             JSONObject root = new JSONObject(readTextFile(manifestFile));
-            int schema = root.optInt("schemaVersion", 0);
-            if (schema < 1 || schema > SCHEMA_VERSION) {
-                throw new IOException("不支持的备份 schema 版本: " + schema);
-            }
+            validateManifest(root, tmpDir, extractedChecksums);
+            validateReferencedEntries(tmpDir, root);
 
-            BookDatabaseHelper db = BookDatabaseHelper.getInstance(ctx);
-            if (overwriteExisting) {
-                for (BookRecord existing : db.listBooks()) {
-                    BookImporter.deleteBookFiles(ctx, existing);
+            return applyValidatedRestore(ctx, tmpDir, root, effectivePolicy);
+        } finally {
+            deleteRecursive(tmpDir);
+        }
+    }
+
+    private static void extractBackupSafely(Context ctx, Uri sourceUri, File tmpDir,
+                                            Map<String, String> checksumsOut) throws Exception {
+        int entryCount = 0;
+        long totalBytes = 0L;
+        Set<String> seenNames = new HashSet<>();
+        InputStream raw = ctx.getContentResolver().openInputStream(sourceUri);
+        if (raw == null) throw new IOException("无法读取备份文件");
+        try (InputStream is = raw;
+             ZipInputStream zis = new ZipInputStream(new BufferedInputStream(is))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                entryCount++;
+                if (entryCount > MAX_ENTRY_COUNT) {
+                    throw new IOException("备份包条目数量超过上限（" + MAX_ENTRY_COUNT + "）");
                 }
-                db.clearAllData();
+                String name = entry.getName();
+                if (name == null || name.isEmpty()) {
+                    throw new IOException("非法备份路径：空条目");
+                }
+                if (entry.isDirectory()) {
+                    String dirName = name.endsWith("/") ? name.substring(0, name.length() - 1) : name;
+                    if (!dirName.isEmpty()) safeResolve(tmpDir, dirName);
+                    continue;
+                }
+                File out = safeResolve(tmpDir, name);
+                if (!seenNames.add(name)) {
+                    throw new IOException("备份包包含重复条目: " + safeLogName(name));
+                }
+                File parent = out.getParentFile();
+                if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                    throw new IOException("无法创建临时解压目录");
+                }
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                long entryBytes = 0L;
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = zis.read(buf)) != -1) {
+                        entryBytes += n;
+                        totalBytes += n;
+                        if (entryBytes > MAX_SINGLE_ENTRY_BYTES) {
+                            throw new IOException("备份条目过大: " + safeLogName(name));
+                        }
+                        if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+                            throw new IOException("备份包解压总大小超过上限");
+                        }
+                        fos.write(buf, 0, n);
+                        md.update(buf, 0, n);
+                    }
+                }
+                checksumsOut.put(name, toHex(md.digest()));
+                zis.closeEntry();
+            }
+        }
+    }
+
+    /**
+     * Resolves a zip entry under root, rejecting "..", ".", absolute paths, drive/colon paths,
+     * backslashes and anything whose canonical path escapes the extraction directory.
+     */
+    private static File safeResolve(File root, String entryName) throws IOException {
+        if (entryName == null || entryName.isEmpty()) {
+            throw new IOException("非法备份路径：空路径");
+        }
+        if (entryName.indexOf('\\') >= 0) {
+            throw new IOException("非法备份路径（禁止反斜杠）: " + safeLogName(entryName));
+        }
+        if (entryName.startsWith("/") || entryName.indexOf(':') >= 0 || new File(entryName).isAbsolute()) {
+            throw new IOException("非法备份路径（禁止绝对路径）: " + safeLogName(entryName));
+        }
+        String[] parts = entryName.split("/", -1);
+        for (String part : parts) {
+            if (part.isEmpty() || ".".equals(part) || "..".equals(part)) {
+                throw new IOException("非法备份路径（禁止 ..）: " + safeLogName(entryName));
+            }
+        }
+        String rootCanonical = root.getCanonicalPath();
+        File out = new File(root, entryName);
+        String outCanonical = out.getCanonicalPath();
+        if (!outCanonical.startsWith(rootCanonical + File.separator)) {
+            throw new IOException("非法备份路径: " + safeLogName(entryName));
+        }
+        return out;
+    }
+
+    private static void validateManifest(JSONObject root, File tmpDir,
+                                         Map<String, String> extractedChecksums) throws Exception {
+        int schema = root.optInt("schemaVersion", 0);
+        if (schema < 1 || schema > SCHEMA_VERSION) {
+            throw new IOException("不支持的备份 schema 版本: " + schema);
+        }
+        int manifestVersion = root.optInt("manifestVersion", 1);
+        if (manifestVersion < 1 || manifestVersion > MANIFEST_VERSION) {
+            throw new IOException("不支持的备份 manifest 版本: " + manifestVersion);
+        }
+        JSONObject checksums = root.optJSONObject("checksums");
+        if (manifestVersion >= 2) {
+            if (checksums == null) {
+                throw new IOException("备份 manifest 缺少校验和信息");
+            }
+            // Every extracted file (except the manifest itself) must be declared and match.
+            for (Map.Entry<String, String> e : extractedChecksums.entrySet()) {
+                String name = e.getKey();
+                if (MANIFEST_ENTRY.equals(name)) continue;
+                String expected = checksums.optString(name, "");
+                if (expected.isEmpty()) {
+                    throw new IOException("备份包含未登记条目: " + safeLogName(name));
+                }
+                if (!expected.equalsIgnoreCase(e.getValue())) {
+                    throw new IOException("备份校验和不匹配: " + safeLogName(name));
+                }
+            }
+            // Every declared checksum must correspond to an extracted file with matching content.
+            Iterator<String> keys = checksums.keys();
+            while (keys.hasNext()) {
+                String declared = keys.next();
+                File f = safeResolve(tmpDir, declared);
+                if (!f.isFile()) {
+                    throw new IOException("备份缺少校验条目: " + safeLogName(declared));
+                }
+                String actual = extractedChecksums.get(declared);
+                if (actual == null || !checksums.optString(declared, "").equalsIgnoreCase(actual)) {
+                    throw new IOException("备份校验和不匹配: " + safeLogName(declared));
+                }
+            }
+        } else if (checksums != null) {
+            // Legacy manifest with optional checksums: still verify any declared hashes.
+            Iterator<String> keys = checksums.keys();
+            while (keys.hasNext()) {
+                String declared = keys.next();
+                File f = safeResolve(tmpDir, declared);
+                if (!f.isFile()) throw new IOException("备份缺少校验条目: " + safeLogName(declared));
+                String actual = extractedChecksums.get(declared);
+                if (actual == null || !checksums.optString(declared, "").equalsIgnoreCase(actual)) {
+                    throw new IOException("备份校验和不匹配: " + safeLogName(declared));
+                }
+            }
+        }
+    }
+
+    /** Rejects unsafe or missing asset references before any database/file mutation happens. */
+    private static void validateReferencedEntries(File tmpDir, JSONObject root) throws Exception {
+        JSONArray foldersArr = root.optJSONArray("folders");
+        if (foldersArr != null) {
+            for (int i = 0; i < foldersArr.length(); i++) {
+                JSONObject fj = foldersArr.getJSONObject(i);
+                validateOptionalEntry(tmpDir, fj.optString("zipPersonalCoverEntry", ""), false);
+            }
+        }
+        JSONArray booksArr = root.optJSONArray("books");
+        if (booksArr != null) {
+            for (int i = 0; i < booksArr.length(); i++) {
+                JSONObject bj = booksArr.getJSONObject(i);
+                validateOptionalEntry(tmpDir, bj.optString("zipBookEntry", ""), true);
+                validateOptionalEntry(tmpDir, bj.optString("zipCoverEntry", ""), false);
+                validateOptionalEntry(tmpDir, bj.optString("zipOriginalCoverEntry", ""), false);
+                validateOptionalEntry(tmpDir, bj.optString("zipPersonalCoverEntry", ""), false);
+                JSONArray histArr = bj.optJSONArray("coverHistory");
+                if (histArr != null) {
+                    for (int hi = 0; hi < histArr.length(); hi++) {
+                        validateOptionalEntry(tmpDir, histArr.getJSONObject(hi).optString("entry", ""), false);
+                    }
+                }
+            }
+        }
+        JSONObject prefsJson = root.optJSONObject("prefs");
+        if (prefsJson != null) {
+            validateOptionalEntry(tmpDir, prefsJson.optString("readerBgEntry", ""), false);
+        }
+    }
+
+    private static void validateOptionalEntry(File tmpDir, String entry, boolean requiredIfPresent) throws IOException {
+        if (entry == null || entry.isEmpty()) return;
+        File f = safeResolve(tmpDir, entry);
+        if (requiredIfPresent && !f.isFile()) {
+            throw new IOException("备份缺少引用文件: " + safeLogName(entry));
+        }
+    }
+
+    private static RestoreSummary applyValidatedRestore(Context ctx, File tmpDir, JSONObject root,
+                                                        ConflictPolicy policy) throws Exception {
+        final boolean overwrite = policy == ConflictPolicy.OVERWRITE;
+        BookDatabaseHelper db = BookDatabaseHelper.getInstance(ctx);
+
+        List<BookRecord> oldBooks = overwrite ? new ArrayList<>(db.listBooks()) : new ArrayList<>();
+        List<FolderRecord> oldFolders = overwrite ? new ArrayList<>(db.listFolders()) : new ArrayList<>();
+        PrefsSnapshot prefsSnapshot = PrefsSnapshot.capture(ctx);
+
+        List<File> createdDirs = new ArrayList<>();
+        List<File> createdFiles = new ArrayList<>();
+        boolean batchStarted = false;
+        boolean committed = false;
+        try {
+            db.beginRestoreBatch();
+            batchStarted = true;
+            if (overwrite) {
+                db.clearAllDataInBatch();
             }
 
             JSONObject prefsJson = root.optJSONObject("prefs");
-            if (prefsJson != null) {
-                if (prefsJson.has("themeMode")) AppPrefs.setThemeMode(ctx, prefsJson.optString("themeMode"));
-                if (prefsJson.has("sortMode")) AppPrefs.setSortMode(ctx, prefsJson.optString("sortMode"));
-                if (prefsJson.has("fontSizeSp")) AppPrefs.setFontSizeSp(ctx, (float) prefsJson.optDouble("fontSizeSp", 18.0));
-                if (prefsJson.has("lineSpacing")) AppPrefs.setLineSpacing(ctx, (float) prefsJson.optDouble("lineSpacing", 1.5));
-                if (prefsJson.has("fontFamily")) AppPrefs.setFontFamily(ctx, prefsJson.optString("fontFamily", "sans"));
-                if (prefsJson.has("readerTheme")) AppPrefs.setReaderTheme(ctx, prefsJson.optString("readerTheme", AppPrefs.READER_PAPER));
-                if (prefsJson.has("pageTurnAnimation")) {
-                    AppPrefs.setPageTurnAnimationEnabled(ctx, prefsJson.optBoolean("pageTurnAnimation", true));
-                }
-                if (prefsJson.has("readerBgDim")) {
-                    AppPrefs.setReaderBackgroundDim(ctx, (float) prefsJson.optDouble("readerBgDim", AppPrefs.READER_BG_DIM_DEFAULT));
-                } else if (overwriteExisting) {
-                    AppPrefs.setReaderBackgroundDim(ctx, AppPrefs.READER_BG_DIM_DEFAULT);
-                }
-                if (prefsJson.has("ttsBaseUrl")) AppPrefs.setTtsBaseUrl(ctx, prefsJson.optString("ttsBaseUrl", ""));
-                if (prefsJson.has("ttsModel")) AppPrefs.setTtsModel(ctx, prefsJson.optString("ttsModel", "tts-1"));
-                if (prefsJson.has("ttsVoice")) AppPrefs.setTtsVoice(ctx, prefsJson.optString("ttsVoice", "alloy"));
-                if (prefsJson.has("ttsSpeed")) AppPrefs.setTtsSpeed(ctx, (float) prefsJson.optDouble("ttsSpeed", 1.0));
-            }
-            // 1.9.0 custom reader background file (restore/replace, or clear on overwrite if absent).
-            restoreReaderBackground(ctx, tmpDir, prefsJson, overwriteExisting);
 
             Map<Long, Long> folderIdMap = new HashMap<>();
             int restoredFolders = 0;
@@ -320,11 +536,22 @@ public final class BackupHelper {
             if (foldersArr != null) {
                 for (int i = 0; i < foldersArr.length(); i++) {
                     JSONObject fj = foldersArr.getJSONObject(i);
-                    long oldId = fj.getLong("id");
+                    long oldId = fj.optLong("id", -1L);
                     String fname = fj.optString("name", "未命名文件夹");
-                    FolderRecord existing = overwriteExisting ? null : db.findFolderByName(fname);
+                    FolderRecord existing = overwrite ? null : db.findFolderByName(fname);
                     long newId = existing != null ? existing.id : db.createFolder(fname);
-                    folderIdMap.put(oldId, newId);
+                    if (oldId >= 0L) folderIdMap.put(oldId, newId);
+                    String personalEntry = fj.optString("zipPersonalCoverEntry", "");
+                    if (existing == null && !personalEntry.isEmpty()) {
+                        File src = safeResolve(tmpDir, personalEntry);
+                        if (src.isFile()) {
+                            String copied = CoverManager.copyIntoPersonalCoverDir(ctx, src, "folder_" + newId);
+                            if (copied != null) {
+                                createdFiles.add(new File(copied));
+                                db.updateFolderPersonalCover(newId, copied);
+                            }
+                        }
+                    }
                     restoredFolders++;
                 }
             }
@@ -343,7 +570,7 @@ public final class BackupHelper {
                     JSONObject bj = booksArr.getJSONObject(i);
                     long oldBookId = bj.optLong("id", -1L);
                     String sha256 = bj.optString("sha256", "");
-                    if (!overwriteExisting && !sha256.isEmpty()) {
+                    if (!overwrite && !sha256.isEmpty()) {
                         BookRecord dup = db.findBySha256(sha256);
                         if (dup != null) {
                             if (oldBookId >= 0L) bookIdMap.put(oldBookId, dup.id);
@@ -352,12 +579,13 @@ public final class BackupHelper {
                         }
                     }
                     String zipBookEntry = bj.optString("zipBookEntry", "");
-                    File srcBook = zipBookEntry.isEmpty() ? null : new File(tmpDir, zipBookEntry);
+                    File srcBook = zipBookEntry.isEmpty() ? null : safeResolve(tmpDir, zipBookEntry);
                     if (srcBook == null || !srcBook.isFile()) {
                         continue;
                     }
                     File destBookDir = new File(bookCacheRoot, UUID.randomUUID().toString());
-                    destBookDir.mkdirs();
+                    if (!destBookDir.mkdirs()) throw new IOException("无法创建书籍缓存目录");
+                    createdDirs.add(destBookDir);
                     String fileName = srcBook.getName();
                     int underscore = fileName.indexOf('_');
                     String cleanName = underscore > 0 ? fileName.substring(underscore + 1) : fileName;
@@ -365,10 +593,22 @@ public final class BackupHelper {
                     copyFile(srcBook, destBook);
 
                     File destCoverDir = new File(coverRoot, UUID.randomUUID().toString());
-                    destCoverDir.mkdirs();
+                    if (!destCoverDir.mkdirs()) throw new IOException("无法创建封面目录");
+                    createdDirs.add(destCoverDir);
 
                     String newCoverPath = copyOptionalAsset(tmpDir, bj.optString("zipCoverEntry", ""), destCoverDir, "cover");
                     String newOrigCoverPath = copyOptionalAsset(tmpDir, bj.optString("zipOriginalCoverEntry", ""), destCoverDir, "orig");
+
+                    String personalCoverPath = null;
+                    String personalEntry = bj.optString("zipPersonalCoverEntry", "");
+                    if (!personalEntry.isEmpty()) {
+                        File srcPersonal = safeResolve(tmpDir, personalEntry);
+                        if (srcPersonal.isFile()) {
+                            personalCoverPath = CoverManager.copyIntoPersonalCoverDir(ctx, srcPersonal,
+                                    "book_" + (oldBookId >= 0L ? oldBookId : i));
+                            if (personalCoverPath != null) createdFiles.add(new File(personalCoverPath));
+                        }
+                    }
 
                     Long newFolderId = null;
                     if (!bj.isNull("folderId")) {
@@ -391,10 +631,16 @@ public final class BackupHelper {
                             bj.optString("progressLabel", ""),
                             bj.optLong("lastReadAt", 0L),
                             bj.optLong("addedAt", System.currentTimeMillis()),
-                            newFolderId
+                            newFolderId,
+                            personalCoverPath,
+                            bj.optString("readingStatus", BookDatabaseHelper.STATUS_UNREAD),
+                            (float) bj.optDouble("progressPercent", 0.0),
+                            0L
                     );
                     long newBookId = db.insertBook(rec);
+                    if (newBookId < 0) throw new IOException("写入恢复书籍失败");
                     if (oldBookId >= 0L) bookIdMap.put(oldBookId, newBookId);
+
                     JSONArray histArr = bj.optJSONArray("coverHistory");
                     if (histArr != null) {
                         for (int hi = 0; hi < histArr.length(); hi++) {
@@ -440,7 +686,7 @@ public final class BackupHelper {
             JSONArray sessionsArr = root.optJSONArray("readingSessions");
             if (sessionsArr != null) {
                 Set<String> existingKeys = new HashSet<>();
-                if (!overwriteExisting) {
+                if (!overwrite) {
                     for (ReadingSessionRecord s : db.listReadingSessions()) {
                         existingKeys.add(sessionDedupKey(s.bookId, s.startAt, s.endAt, s.durationMs,
                                 s.pagesRead, s.charsRead));
@@ -463,7 +709,7 @@ public final class BackupHelper {
                     // them under "已移除的书籍" without colliding with new AUTOINCREMENT ids.
                     long targetBookId = mapped != null ? mapped : 0L;
 
-                    if (!overwriteExisting) {
+                    if (!overwrite) {
                         String key = sessionDedupKey(targetBookId, startAt, endAt, durationMs,
                                 pagesRead, charsRead);
                         if (!existingKeys.add(key)) continue;
@@ -482,38 +728,214 @@ public final class BackupHelper {
                     restoredSessions++;
                 }
             }
+
+            // Prepare restored custom reader background file (not yet applied to prefs).
+            FileReaderBackground preparedBg = prepareRestoredBackground(ctx, tmpDir, prefsJson, overwrite);
+            if (preparedBg != null && preparedBg.newFile != null) {
+                createdFiles.add(preparedBg.newFile);
+            }
+
+            // Apply whitelisted prefs only after all DB writes succeeded; snapshot restores on error.
+            if (prefsJson != null) {
+                applyPrefsWhitelist(ctx, prefsJson);
+            }
+            if (preparedBg != null) {
+                if (preparedBg.newFilePath != null) {
+                    AppPrefs.setReaderBackgroundPath(ctx, preparedBg.newFilePath);
+                } else if (preparedBg.clearLocalBackground) {
+                    AppPrefs.setReaderBackgroundPath(ctx, "");
+                }
+            }
+
+            db.markRestoreBatchSuccessful();
+            db.endRestoreBatch();
+            batchStarted = false;
+            committed = true;
+
+            // Post-commit cleanup is best-effort and must never turn a committed restore into failure.
+            try {
+                if (preparedBg != null) {
+                    if (preparedBg.newFilePath != null) {
+                        ReaderBackgroundController.deleteBgFiles(ctx, preparedBg.newFilePath);
+                    } else if (preparedBg.clearLocalBackground) {
+                        ReaderBackgroundController.clearCustomBackground(ctx);
+                    }
+                }
+                if (overwrite) {
+                    for (BookRecord oldBook : oldBooks) {
+                        try {
+                            BookImporter.deleteBookFiles(ctx, oldBook);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    for (FolderRecord oldFolder : oldFolders) {
+                        try {
+                            CoverManager.deletePersonalCoverFile(ctx, oldFolder.personalCoverPath);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    ReadingPositionStore.clearAll(ctx);
+                }
+            } catch (Throwable ignored) {
+            }
             return new RestoreSummary(restoredBooks, skippedDuplicates, restoredFolders, restoredSessions);
-        } finally {
-            deleteRecursive(tmpDir);
+        } catch (Throwable t) {
+            if (batchStarted) {
+                try {
+                    db.endRestoreBatch(); // no mark -> rollback
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!committed) {
+                try {
+                    prefsSnapshot.restore(ctx);
+                } catch (Throwable ignored) {
+                }
+                for (File f : createdFiles) {
+                    try {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                for (File d : createdDirs) {
+                    deleteRecursive(d);
+                }
+            }
+            if (t instanceof Exception) throw (Exception) t;
+            throw new IOException("恢复失败: " + t.getClass().getSimpleName());
         }
     }
 
-    /**
-     * Restores the custom reader background stored in the backup (if any) into filesDir/reader_bg.
-     * Merge mode without a background entry keeps the current local background; overwrite mode
-     * without a background entry clears it so the restored state matches the backup exactly.
-     */
-    private static void restoreReaderBackground(Context ctx, File tmpDir, JSONObject prefsJson,
-                                                boolean overwriteExisting) throws IOException {
+    private static final class FileReaderBackground {
+        File newFile;
+        String newFilePath;
+        boolean clearLocalBackground;
+    }
+
+    private static FileReaderBackground prepareRestoredBackground(Context ctx, File tmpDir,
+                                                                  JSONObject prefsJson,
+                                                                  boolean overwrite) throws Exception {
         String bgEntry = prefsJson == null ? "" : prefsJson.optString("readerBgEntry", "");
-        File src = bgEntry.isEmpty() ? null : new File(tmpDir, bgEntry);
-        if (src != null && src.isFile()) {
-            String tmpCanonical = tmpDir.getCanonicalPath();
-            if (!src.getCanonicalPath().startsWith(tmpCanonical + File.separator)) {
-                throw new IOException("非法备份路径: " + bgEntry);
-            }
+        FileReaderBackground out = new FileReaderBackground();
+        if (bgEntry != null && !bgEntry.isEmpty()) {
+            File src = safeResolve(tmpDir, bgEntry);
+            if (!src.isFile()) throw new IOException("备份缺少阅读背景文件");
             File bgDir = ReaderBackgroundController.getBgDir(ctx);
-            if (!bgDir.exists() && !bgDir.mkdirs()) {
-                throw new IOException("无法创建背景目录");
-            }
-            File dest = new File(bgDir, "reader_bg_restored_" + System.currentTimeMillis() + ".jpg");
+            if (!bgDir.exists() && !bgDir.mkdirs()) throw new IOException("无法创建背景目录");
+            File dest = new File(bgDir, "reader_bg_restored_" + System.currentTimeMillis()
+                    + "_" + UUID.randomUUID().toString().substring(0, 8) + ".jpg");
             copyFile(src, dest);
-            AppPrefs.setReaderBackgroundPath(ctx, dest.getAbsolutePath());
-            ReaderBackgroundController.deleteBgFiles(ctx, dest.getAbsolutePath());
-        } else if (overwriteExisting) {
-            ReaderBackgroundController.clearCustomBackground(ctx);
+            out.newFile = dest;
+            out.newFilePath = dest.getAbsolutePath();
+        } else if (overwrite) {
+            out.clearLocalBackground = true;
+        }
+        return out;
+    }
+
+    private static void applyPrefsWhitelist(Context ctx, JSONObject prefsJson) {
+        // Whitelist only. ttsApiKey / tomatoPassword / cookies are intentionally never read or applied.
+        if (prefsJson.has("themeMode")) AppPrefs.setThemeMode(ctx, prefsJson.optString("themeMode"));
+        if (prefsJson.has("sortMode")) AppPrefs.setSortMode(ctx, prefsJson.optString("sortMode"));
+        if (prefsJson.has("filterMode")) AppPrefs.setFilterMode(ctx, prefsJson.optString("filterMode"));
+        if (prefsJson.has("fontSizeSp")) AppPrefs.setFontSizeSp(ctx, (float) prefsJson.optDouble("fontSizeSp", 18.0));
+        if (prefsJson.has("lineSpacing")) AppPrefs.setLineSpacing(ctx, (float) prefsJson.optDouble("lineSpacing", 1.5));
+        if (prefsJson.has("fontFamily")) AppPrefs.setFontFamily(ctx, prefsJson.optString("fontFamily", "sans"));
+        if (prefsJson.has("readerTheme")) AppPrefs.setReaderTheme(ctx, prefsJson.optString("readerTheme", AppPrefs.READER_PAPER));
+        if (prefsJson.has("pageTurnAnimation")) {
+            AppPrefs.setPageTurnAnimationEnabled(ctx, prefsJson.optBoolean("pageTurnAnimation", true));
+        }
+        if (prefsJson.has("readerBgDim")) {
+            AppPrefs.setReaderBackgroundDim(ctx, (float) prefsJson.optDouble("readerBgDim", AppPrefs.READER_BG_DIM_DEFAULT));
+        }
+        if (prefsJson.has("ttsBaseUrl")) AppPrefs.setTtsBaseUrl(ctx, prefsJson.optString("ttsBaseUrl", ""));
+        if (prefsJson.has("ttsModel")) AppPrefs.setTtsModel(ctx, prefsJson.optString("ttsModel", "tts-1"));
+        if (prefsJson.has("ttsVoice")) AppPrefs.setTtsVoice(ctx, prefsJson.optString("ttsVoice", "alloy"));
+        if (prefsJson.has("ttsSpeed")) AppPrefs.setTtsSpeed(ctx, (float) prefsJson.optDouble("ttsSpeed", 1.0));
+        if (prefsJson.has("ttsEngine")) AppPrefs.setTtsEngine(ctx, prefsJson.optString("ttsEngine", AppPrefs.TTS_ENGINE_OPENAI));
+    }
+
+    /** Snapshot of every preference touched by restore, used for atomic rollback. */
+    private static final class PrefsSnapshot {
+        final String themeMode;
+        final String sortMode;
+        final String filterMode;
+        final float fontSizeSp;
+        final float lineSpacing;
+        final String fontFamily;
+        final String readerTheme;
+        final float readerBgDim;
+        final boolean pageTurnAnimation;
+        final String ttsBaseUrl;
+        final String ttsModel;
+        final String ttsVoice;
+        final float ttsSpeed;
+        final String ttsEngine;
+        final String readerBgPath;
+
+        private PrefsSnapshot(String themeMode, String sortMode, String filterMode, float fontSizeSp,
+                              float lineSpacing, String fontFamily, String readerTheme, float readerBgDim,
+                              boolean pageTurnAnimation, String ttsBaseUrl, String ttsModel,
+                              String ttsVoice, float ttsSpeed, String ttsEngine, String readerBgPath) {
+            this.themeMode = themeMode;
+            this.sortMode = sortMode;
+            this.filterMode = filterMode;
+            this.fontSizeSp = fontSizeSp;
+            this.lineSpacing = lineSpacing;
+            this.fontFamily = fontFamily;
+            this.readerTheme = readerTheme;
+            this.readerBgDim = readerBgDim;
+            this.pageTurnAnimation = pageTurnAnimation;
+            this.ttsBaseUrl = ttsBaseUrl;
+            this.ttsModel = ttsModel;
+            this.ttsVoice = ttsVoice;
+            this.ttsSpeed = ttsSpeed;
+            this.ttsEngine = ttsEngine;
+            this.readerBgPath = readerBgPath;
+        }
+
+        static PrefsSnapshot capture(Context ctx) {
+            return new PrefsSnapshot(
+                    AppPrefs.getThemeMode(ctx),
+                    AppPrefs.getSortMode(ctx),
+                    AppPrefs.getFilterMode(ctx),
+                    AppPrefs.getFontSizeSp(ctx),
+                    AppPrefs.getLineSpacing(ctx),
+                    AppPrefs.getFontFamily(ctx),
+                    AppPrefs.getReaderTheme(ctx),
+                    AppPrefs.getReaderBackgroundDim(ctx),
+                    AppPrefs.isPageTurnAnimationEnabled(ctx),
+                    AppPrefs.getTtsBaseUrl(ctx),
+                    AppPrefs.getTtsModel(ctx),
+                    AppPrefs.getTtsVoice(ctx),
+                    AppPrefs.getTtsSpeed(ctx),
+                    AppPrefs.getTtsEngine(ctx),
+                    AppPrefs.getReaderBackgroundPath(ctx));
+        }
+
+        void restore(Context ctx) {
+            AppPrefs.setThemeMode(ctx, themeMode);
+            AppPrefs.setSortMode(ctx, sortMode);
+            AppPrefs.setFilterMode(ctx, filterMode);
+            AppPrefs.setFontSizeSp(ctx, fontSizeSp);
+            AppPrefs.setLineSpacing(ctx, lineSpacing);
+            AppPrefs.setFontFamily(ctx, fontFamily);
+            AppPrefs.setReaderTheme(ctx, readerTheme);
+            AppPrefs.setReaderBackgroundDim(ctx, readerBgDim);
+            AppPrefs.setPageTurnAnimationEnabled(ctx, pageTurnAnimation);
+            AppPrefs.setTtsBaseUrl(ctx, ttsBaseUrl);
+            AppPrefs.setTtsModel(ctx, ttsModel);
+            AppPrefs.setTtsVoice(ctx, ttsVoice);
+            AppPrefs.setTtsSpeed(ctx, ttsSpeed);
+            AppPrefs.setTtsEngine(ctx, ttsEngine);
+            AppPrefs.setReaderBackgroundPath(ctx, readerBgPath);
         }
     }
+
+    // ---------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------
 
     private static String sessionDedupKey(long bookId, long startAt, long endAt, long durationMs,
                                           int pagesRead, int charsRead) {
@@ -522,23 +944,49 @@ public final class BackupHelper {
 
     private static String copyOptionalAsset(File tmpDir, String entry, File destDir, String prefix) throws IOException {
         if (entry == null || entry.isEmpty()) return null;
-        File src = new File(tmpDir, entry);
+        File src = safeResolve(tmpDir, entry);
         if (!src.isFile()) return null;
-        File dst = new File(destDir, prefix + "_" + src.getName());
+        File dst = new File(destDir, prefix + "_" + safeEntryLeaf(src.getName()));
         copyFile(src, dst);
         return dst.getAbsolutePath();
     }
 
-    private static void writeFileEntry(ZipOutputStream zos, String entryName, File file) throws IOException {
+    private static void writeFileEntry(ZipOutputStream zos, String entryName, File file,
+                                       JSONObject checksums) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
         zos.putNextEntry(new ZipEntry(entryName));
         try (FileInputStream fis = new FileInputStream(file)) {
             byte[] buf = new byte[8192];
             int n;
             while ((n = fis.read(buf)) != -1) {
                 zos.write(buf, 0, n);
+                md.update(buf, 0, n);
             }
         }
         zos.closeEntry();
+        checksums.put(entryName, toHex(md.digest()));
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    /** Keeps exported zip leaf names safe for strict restore path validation. */
+    private static String safeEntryLeaf(String name) {
+        if (name == null) return "file";
+        String s = name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1F]", "_").trim();
+        if (s.isEmpty() || ".".equals(s) || "..".equals(s)) return "file";
+        return s;
+    }
+
+    private static String safeLogName(String name) {
+        if (name == null) return "null";
+        return name.length() > 80 ? name.substring(0, 80) + "…" : name;
     }
 
     private static void copyFile(File src, File dst) throws IOException {

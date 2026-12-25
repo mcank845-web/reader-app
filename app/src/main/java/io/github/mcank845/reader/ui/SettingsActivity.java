@@ -198,6 +198,10 @@ public class SettingsActivity extends AppCompatActivity {
                 backupRestoreLauncher.launch(new String[]{"application/zip", "application/octet-stream", "*/*"}));
 
         // TTS settings
+        RadioGroup rgTtsEngine = findViewById(R.id.rg_tts_engine);
+        RadioButton rbTtsSystem = findViewById(R.id.rb_tts_system);
+        RadioButton rbTtsOpenai = findViewById(R.id.rb_tts_openai);
+        View ttsOpenaiFields = findViewById(R.id.tts_openai_fields);
         EditText etTtsBaseUrl = findViewById(R.id.et_tts_base_url);
         EditText etTtsApiKey = findViewById(R.id.et_tts_api_key);
         EditText etTtsModel = findViewById(R.id.et_tts_model);
@@ -206,6 +210,16 @@ public class SettingsActivity extends AppCompatActivity {
         SeekBar sbTtsSpeed = findViewById(R.id.sb_tts_speed);
         MaterialButton btnSaveTts = findViewById(R.id.btn_save_tts);
         MaterialButton btnTestTts = findViewById(R.id.btn_test_tts);
+
+        boolean systemEngineSelected = AppPrefs.TTS_ENGINE_SYSTEM.equals(AppPrefs.getTtsEngine(this));
+        rbTtsSystem.setChecked(systemEngineSelected);
+        rbTtsOpenai.setChecked(!systemEngineSelected);
+        ttsOpenaiFields.setVisibility(systemEngineSelected ? View.GONE : View.VISIBLE);
+        rgTtsEngine.setOnCheckedChangeListener((group, checkedId) -> {
+            boolean useSystem = checkedId == R.id.rb_tts_system;
+            AppPrefs.setTtsEngine(this, useSystem ? AppPrefs.TTS_ENGINE_SYSTEM : AppPrefs.TTS_ENGINE_OPENAI);
+            ttsOpenaiFields.setVisibility(useSystem ? View.GONE : View.VISIBLE);
+        });
 
         etTtsBaseUrl.setText(AppPrefs.getTtsBaseUrl(this));
         etTtsApiKey.setText(AppPrefs.getTtsApiKey(this));
@@ -234,6 +248,8 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         btnSaveTts.setOnClickListener(v -> {
+            AppPrefs.setTtsEngine(this, rbTtsSystem.isChecked()
+                    ? AppPrefs.TTS_ENGINE_SYSTEM : AppPrefs.TTS_ENGINE_OPENAI);
             AppPrefs.setTtsBaseUrl(this, etTtsBaseUrl.getText().toString());
             AppPrefs.setTtsApiKey(this, etTtsApiKey.getText().toString());
             AppPrefs.setTtsModel(this, etTtsModel.getText().toString());
@@ -242,6 +258,10 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         btnTestTts.setOnClickListener(v -> {
+            if (rbTtsSystem.isChecked()) {
+                testSystemTts(btnTestTts);
+                return;
+            }
             String baseUrl = etTtsBaseUrl.getText().toString().trim();
             String apiKey = etTtsApiKey.getText().toString().trim();
             String model = etTtsModel.getText().toString().trim();
@@ -272,5 +292,61 @@ public class SettingsActivity extends AppCompatActivity {
                 }
             }).start();
         });
+    }
+
+    /** Quick offline check: initialize Android system TTS and verify language data exists. */
+    private void testSystemTts(MaterialButton btnTestTts) {
+        btnTestTts.setEnabled(false);
+        btnTestTts.setText("检测中...");
+        final io.github.mcank845.reader.util.tts.SystemEngine engine =
+                new io.github.mcank845.reader.util.tts.SystemEngine();
+        final boolean[] finished = {false};
+        engine.init(getApplicationContext(), new io.github.mcank845.reader.util.tts.TtsEngine.Listener() {
+            @Override
+            public void onReady() {
+                if (finished[0]) return;
+                finished[0] = true;
+                engine.release();
+                btnTestTts.setEnabled(true);
+                btnTestTts.setText("测试连接");
+                Toast.makeText(SettingsActivity.this, "系统 TTS 可用", Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onInitError(String message) {
+                if (finished[0]) return;
+                finished[0] = true;
+                engine.release();
+                btnTestTts.setEnabled(true);
+                btnTestTts.setText("测试连接");
+                Toast.makeText(SettingsActivity.this,
+                        message == null ? "系统 TTS 不可用" : message, Toast.LENGTH_LONG).show();
+            }
+
+            @Override
+            public void onLoading(boolean loading) {
+            }
+
+            @Override
+            public void onStarted() {
+            }
+
+            @Override
+            public void onCompleted() {
+            }
+
+            @Override
+            public void onError(String message) {
+            }
+        });
+        // Safety timeout so a missing/broken system TTS service cannot leave the button stuck.
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (finished[0]) return;
+            finished[0] = true;
+            engine.release();
+            btnTestTts.setEnabled(true);
+            btnTestTts.setText("测试连接");
+            Toast.makeText(SettingsActivity.this, "系统 TTS 响应超时，请检查系统语音服务", Toast.LENGTH_LONG).show();
+        }, 6000L);
     }
 }

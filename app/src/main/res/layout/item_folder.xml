@@ -3,64 +3,106 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="4dp"
-    android:background="?attr/selectableItemBackground"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingStart="4dp"
-    android:paddingEnd="4dp"
-    android:paddingTop="10dp"
-    android:paddingBottom="10dp">
+    android:orientation="vertical">
 
-    <FrameLayout
-        android:layout_width="54dp"
-        android:layout_height="72dp"
-        android:background="@drawable/bg_cover_placeholder">
+    <!-- Folder row synced with widened book rows + personalized background support -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/row_card"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/bookshelf_row_height"
+        android:clickable="true"
+        android:focusable="true"
+        app:cardBackgroundColor="@android:color/transparent"
+        app:cardCornerRadius="@dimen/bookshelf_row_corner"
+        app:cardElevation="0dp"
+        app:rippleColor="@color/archive_ripple">
 
-        <ImageView
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:layout_gravity="center"
-            android:contentDescription="文件夹"
-            android:src="@drawable/ic_folder" />
-    </FrameLayout>
-
-    <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="14dp"
-        android:layout_marginEnd="10dp"
-        android:layout_weight="1"
-        android:orientation="vertical">
-
-        <TextView
-            android:id="@+id/tv_folder_name"
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/archive_text_primary"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+            android:layout_height="match_parent">
 
-        <TextView
-            android:id="@+id/tv_folder_meta"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:text="文件夹 · 0 本"
-            android:textColor="@color/archive_accent"
-            android:textSize="12sp" />
-    </LinearLayout>
+            <ImageView
+                android:id="@+id/iv_folder_personal_bg"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop"
+                android:visibility="gone" />
 
-    <ImageButton
-        android:id="@+id/btn_folder_more"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="@drawable/bg_circle_btn"
-        android:contentDescription="文件夹操作"
-        android:padding="9dp"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_more_horiz"
-        app:tint="@color/archive_text_secondary" />
+            <View
+                android:id="@+id/view_folder_personal_scrim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/archive_personal_scrim"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingEnd="4dp">
+
+                <FrameLayout
+                    android:layout_width="54dp"
+                    android:layout_height="72dp"
+                    android:background="@drawable/bg_cover_placeholder">
+
+                    <ImageView
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="文件夹"
+                        android:src="@drawable/ic_folder" />
+                </FrameLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="14dp"
+                    android:layout_marginEnd="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tv_folder_name"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="@color/archive_text_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_folder_meta"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:text="文件夹 · 0 本"
+                        android:textColor="@color/archive_accent"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <ImageButton
+                    android:id="@+id/btn_folder_more"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/bg_circle_btn"
+                    android:contentDescription="文件夹操作"
+                    android:padding="9dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_more_horiz"
+                    app:tint="@color/archive_text_secondary" />
+            </LinearLayout>
+        </FrameLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <View
+        android:id="@+id/view_row_divider"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/bookshelf_row_divider_height"
+        android:layout_marginTop="@dimen/bookshelf_row_gap"
+        android:background="@color/archive_row_separator" />
 </LinearLayout>

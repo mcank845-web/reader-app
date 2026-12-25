@@ -1,5 +1,6 @@
 package io.github.mcank845.reader.ui;
 
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.util.LruCache;
@@ -11,7 +12,10 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
+
+import com.google.android.material.card.MaterialCardView;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -41,6 +45,7 @@ public final class BookshelfAdapter extends RecyclerView.Adapter<RecyclerView.Vi
     private final Set<Long> selectedBookIds = new HashSet<>();
     private final Listener listener;
     private final LruCache<String, Bitmap> coverCache = new LruCache<>(32);
+    private final LruCache<String, Bitmap> personalCoverCache = new LruCache<>(12);
     private boolean selectionMode = false;
 
     public BookshelfAdapter(Listener listener) {
@@ -130,6 +135,15 @@ public final class BookshelfAdapter extends RecyclerView.Adapter<RecyclerView.Vi
         }
     }
 
+    /** Drops cached personalized row background bitmap after replace/clear. */
+    public void invalidatePersonalCover(String path) {
+        if (path != null) {
+            personalCoverCache.remove(path);
+        } else {
+            personalCoverCache.evictAll();
+        }
+    }
+
     @Override
     public int getItemViewType(int position) {
         return position < folders.size() ? TYPE_FOLDER : TYPE_BOOK;
@@ -157,8 +171,19 @@ public final class BookshelfAdapter extends RecyclerView.Adapter<RecyclerView.Vi
             FolderVH fvh = (FolderVH) holder;
             fvh.tvName.setText(folder.name);
             fvh.tvMeta.setText("文件夹 · " + folder.bookCount + " 本");
-            fvh.itemView.setOnClickListener(v -> listener.onFolderClick(folder));
-            fvh.itemView.setOnLongClickListener(v -> {
+            boolean hasPersonal = bindPersonalRow(folder.personalCoverPath,
+                    fvh.ivPersonalBg, fvh.viewScrim);
+            int normalNameColor = ContextCompat.getColor(fvh.itemView.getContext(), R.color.archive_text_primary);
+            int normalMetaColor = ContextCompat.getColor(fvh.itemView.getContext(), R.color.archive_accent);
+            int overlayPrimary = ContextCompat.getColor(fvh.itemView.getContext(), R.color.archive_personal_text_primary);
+            int overlaySecondary = ContextCompat.getColor(fvh.itemView.getContext(), R.color.archive_personal_text_secondary);
+            fvh.tvName.setTextColor(hasPersonal ? overlayPrimary : normalNameColor);
+            fvh.tvMeta.setTextColor(hasPersonal ? overlaySecondary : normalMetaColor);
+            styleMoreButton(fvh.btnMore, hasPersonal);
+            boolean isLast = position == getItemCount() - 1;
+            fvh.divider.setVisibility(isLast ? View.INVISIBLE : View.VISIBLE);
+            fvh.rowCard.setOnClickListener(v -> listener.onFolderClick(folder));
+            fvh.rowCard.setOnLongClickListener(v -> {
                 listener.onFolderMoreClick(folder, fvh.btnMore);
                 return true;
             });
@@ -191,22 +216,91 @@ public final class BookshelfAdapter extends RecyclerView.Adapter<RecyclerView.Vi
             bvh.tvFormatBadge.setText(fmtLabel);
         }
 
+        boolean hasPersonal = bindPersonalRow(book.personalCoverPath,
+                bvh.ivPersonalBg, bvh.viewScrim);
+        int normalTitleColor = ContextCompat.getColor(bvh.itemView.getContext(), R.color.archive_text_primary);
+        int normalSubColor = ContextCompat.getColor(bvh.itemView.getContext(), R.color.archive_text_secondary);
+        int overlayPrimary = ContextCompat.getColor(bvh.itemView.getContext(), R.color.archive_personal_text_primary);
+        int overlaySecondary = ContextCompat.getColor(bvh.itemView.getContext(), R.color.archive_personal_text_secondary);
+        bvh.tvTitle.setTextColor(hasPersonal ? overlayPrimary : normalTitleColor);
+        bvh.tvSubtitle.setTextColor(hasPersonal ? overlaySecondary : normalSubColor);
+        styleMoreButton(bvh.btnMore, hasPersonal);
+        bvh.ivSelect.setImageTintList(hasPersonal
+                ? ColorStateList.valueOf(overlayPrimary) : null);
+        boolean isLast = position == getItemCount() - 1;
+        bvh.divider.setVisibility(isLast ? View.INVISIBLE : View.VISIBLE);
+
         if (selectionMode) {
             bvh.btnMore.setVisibility(View.GONE);
             bvh.ivSelect.setVisibility(View.VISIBLE);
             boolean selected = selectedBookIds.contains(book.id);
             bvh.ivSelect.setImageResource(selected ? R.drawable.ic_check_circle : R.drawable.ic_circle_outline);
-            bvh.itemView.setOnClickListener(v -> toggleSelectBook(book.id));
-            bvh.itemView.setOnLongClickListener(null);
+            bvh.rowCard.setOnClickListener(v -> toggleSelectBook(book.id));
+            bvh.rowCard.setOnLongClickListener(null);
         } else {
             bvh.btnMore.setVisibility(View.VISIBLE);
             bvh.ivSelect.setVisibility(View.GONE);
-            bvh.itemView.setOnClickListener(v -> listener.onBookClick(book));
-            bvh.itemView.setOnLongClickListener(v -> {
+            bvh.rowCard.setOnClickListener(v -> listener.onBookClick(book));
+            bvh.rowCard.setOnLongClickListener(v -> {
                 listener.onBookMoreClick(book, bvh.btnMore);
                 return true;
             });
             bvh.btnMore.setOnClickListener(v -> listener.onBookMoreClick(book, v));
+        }
+    }
+
+    private boolean bindPersonalRow(String path, ImageView bgView, View scrimView) {
+        Bitmap bmp = loadPersonalCover(path);
+        if (bmp == null) {
+            bgView.setVisibility(View.GONE);
+            bgView.setImageDrawable(null);
+            scrimView.setVisibility(View.GONE);
+            return false;
+        }
+        bgView.setImageBitmap(bmp);
+        bgView.setVisibility(View.VISIBLE);
+        scrimView.setVisibility(View.VISIBLE);
+        return true;
+    }
+
+    private void styleMoreButton(ImageButton btn, boolean hasPersonal) {
+        if (hasPersonal) {
+            btn.setBackgroundResource(R.drawable.bg_circle_overlay_btn);
+            btn.setImageTintList(ColorStateList.valueOf(
+                    ContextCompat.getColor(btn.getContext(), R.color.archive_personal_icon)));
+        } else {
+            btn.setBackgroundResource(R.drawable.bg_circle_btn);
+            btn.setImageTintList(ColorStateList.valueOf(
+                    ContextCompat.getColor(btn.getContext(), R.color.archive_icon_more)));
+        }
+    }
+
+    private Bitmap loadPersonalCover(String path) {
+        if (path == null || path.isEmpty()) return null;
+        Bitmap cached = personalCoverCache.get(path);
+        if (cached != null && !cached.isRecycled()) return cached;
+        File f = new File(path);
+        if (!f.exists() || !f.isFile()) return null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, bounds);
+            int w = bounds.outWidth;
+            int h = bounds.outHeight;
+            if (w <= 0 || h <= 0) return null;
+            int sample = 1;
+            while (w > 1400 || h > 640) {
+                w >>>= 1;
+                h >>>= 1;
+                sample <<= 1;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap bmp = BitmapFactory.decodeFile(path, opts);
+            if (bmp != null) personalCoverCache.put(path, bmp);
+            return bmp;
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -250,12 +344,20 @@ public final class BookshelfAdapter extends RecyclerView.Adapter<RecyclerView.Vi
     }
 
     static final class FolderVH extends RecyclerView.ViewHolder {
+        final MaterialCardView rowCard;
+        final ImageView ivPersonalBg;
+        final View viewScrim;
+        final View divider;
         final TextView tvName;
         final TextView tvMeta;
         final ImageButton btnMore;
 
         FolderVH(@NonNull View itemView) {
             super(itemView);
+            rowCard = itemView.findViewById(R.id.row_card);
+            ivPersonalBg = itemView.findViewById(R.id.iv_folder_personal_bg);
+            viewScrim = itemView.findViewById(R.id.view_folder_personal_scrim);
+            divider = itemView.findViewById(R.id.view_row_divider);
             tvName = itemView.findViewById(R.id.tv_folder_name);
             tvMeta = itemView.findViewById(R.id.tv_folder_meta);
             btnMore = itemView.findViewById(R.id.btn_folder_more);
@@ -263,6 +365,10 @@ public final class BookshelfAdapter extends RecyclerView.Adapter<RecyclerView.Vi
     }
 
     static final class BookVH extends RecyclerView.ViewHolder {
+        final MaterialCardView rowCard;
+        final ImageView ivPersonalBg;
+        final View viewScrim;
+        final View divider;
         final ImageView ivCover;
         final View coverPlaceholder;
         final TextView tvCoverTitle;
@@ -274,6 +380,10 @@ public final class BookshelfAdapter extends RecyclerView.Adapter<RecyclerView.Vi
 
         BookVH(@NonNull View itemView) {
             super(itemView);
+            rowCard = itemView.findViewById(R.id.row_card);
+            ivPersonalBg = itemView.findViewById(R.id.iv_personal_bg);
+            viewScrim = itemView.findViewById(R.id.view_personal_scrim);
+            divider = itemView.findViewById(R.id.view_row_divider);
             ivCover = itemView.findViewById(R.id.iv_cover);
             coverPlaceholder = itemView.findViewById(R.id.cover_placeholder);
             tvCoverTitle = itemView.findViewById(R.id.tv_cover_title);

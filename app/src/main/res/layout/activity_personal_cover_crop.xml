@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/crop_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/archive_bg"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/crop_top_bar"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="@color/archive_bg"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="12dp">
+
+        <TextView
+            android:id="@+id/btn_crop_cancel"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:gravity="center"
+            android:paddingHorizontal="10dp"
+            android:text="取消"
+            android:textColor="@color/archive_text_secondary"
+            android:textSize="14sp" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="裁剪个性化封面"
+            android:textColor="@color/archive_text_primary"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_crop_confirm"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="16dp"
+            android:text="完成"
+            android:textColor="@color/archive_on_accent"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            app:backgroundTint="@color/archive_accent"
+            app:cornerRadius="18dp" />
+    </LinearLayout>
+
+    <io.github.mcank845.reader.ui.PersonalCoverCropView
+        android:id="@+id/crop_view"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <TextView
+        android:id="@+id/crop_bottom_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/archive_subbar"
+        android:gravity="center"
+        android:lineSpacingExtra="2dp"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp"
+        android:text="单指拖动调整位置 · 双指缩放 · 比例已锁定为书架整行宽度"
+        android:textColor="@color/archive_text_secondary"
+        android:textSize="12sp" />
+</LinearLayout>

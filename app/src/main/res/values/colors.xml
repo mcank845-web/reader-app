@@ -55,4 +55,10 @@
     <color name="archive_subbar">#EAE0D0</color>
     <color name="archive_pdf_error">#B3261E</color>
     <color name="archive_icon_more">#655A4D</color>
+    <!-- 1.10.0 bookshelf row divider & personalized cover row overlay -->
+    <color name="archive_row_separator">#36363C</color>
+    <color name="archive_personal_scrim">#7A000000</color>
+    <color name="archive_personal_text_primary">#FFFFFF</color>
+    <color name="archive_personal_text_secondary">#E6FFFFFF</color>
+    <color name="archive_personal_icon">#FFFFFF</color>
 </resources>

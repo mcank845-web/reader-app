@@ -39,6 +39,7 @@ import io.github.mcank845.reader.R;
 import io.github.mcank845.reader.data.AppPrefs;
 import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
+import io.github.mcank845.reader.data.ReadingPositionStore;
 import io.github.mcank845.reader.data.ReadingStatsTracker;
 import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
@@ -167,6 +168,15 @@ public class EpubReadActivity extends AppCompatActivity {
             @Override public int getCurrentPageStart() {
                 return pages.isEmpty() ? 0 : pages.get(Math.max(0, Math.min(currentPage, pages.size() - 1))).getStart();
             }
+            @Override public CharSequence getCurrentChapterText() {
+                return rendered != null ? rendered.text : "";
+            }
+            @Override public void onReadAloudSelection(int absStart, int absEnd, String selected) {
+                if (bookRecord == null || rendered == null) return;
+                String chTitle = tvHeader.getText() == null ? "" : tvHeader.getText().toString();
+                ReaderTtsController.startFromSelection(EpubReadActivity.this, bookRecord.id, bookRecord.title,
+                        currentChapter, chTitle, rendered.text, absStart, absEnd);
+            }
             @Override public void onTapPrev() { onTapPrevZone(); }
             @Override public void onTapCenter() { toggleOverlays(); }
             @Override public void onTapNext() { onTapNextZone(); }
@@ -239,8 +249,9 @@ public class EpubReadActivity extends AppCompatActivity {
         });
         ttsController.attach();
 
-        currentChapter = bookRecord.progressChapter;
-        pendingOffset = bookRecord.progressOffset;
+        ReadingPositionStore.Position initialPos = ReadingPositionStore.resolveInitial(this, bookRecord);
+        currentChapter = initialPos.chapter;
+        pendingOffset = initialPos.offset;
 
         applyStyle();
         tvContent.post(this::openEpub);
@@ -455,7 +466,7 @@ public class EpubReadActivity extends AppCompatActivity {
                     currentPage = targetPage;
                     tvHeader.setText(ref.getTitle());
                     renderCurrentPage(countPageTurn);
-                    saveProgress();
+                    saveProgressAtOffset(resolvedOffset);
                     if (countPageTurn) {
                         trackPageTurn();
                     }
@@ -499,6 +510,7 @@ public class EpubReadActivity extends AppCompatActivity {
         final float fontPx = tvContent.getTextSize();
         final float lineSpacing = AppPrefs.getLineSpacing(this);
         final android.graphics.Typeface tf = AppPrefs.resolveTypeface(this);
+        final boolean hadRenderedPage = hasRenderedPage;
         executor.execute(() -> {
             try {
                 PageParams params = new PageParams.Builder()
@@ -509,8 +521,9 @@ public class EpubReadActivity extends AppCompatActivity {
                         .typeface(tf)
                         .build();
                 List<Page> computedPages = book.paginate(text, params);
-                int resolved = (targetAnchor != null && !targetAnchor.isEmpty())
+                int resolvedRaw = (targetAnchor != null && !targetAnchor.isEmpty())
                         ? rendered.findAnchorOffset(targetAnchor) : targetOffset;
+                final int resolved = Math.max(0, Math.min(resolvedRaw, text.length()));
                 int targetPage = findPageForOffset(computedPages, resolved);
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
@@ -520,6 +533,10 @@ public class EpubReadActivity extends AppCompatActivity {
                     renderCurrentPage(countPageTurn);
                     if (countPageTurn && targetPage != oldPage) {
                         trackPageTurn();
+                    }
+                    // Style/line-spacing/background/theme repagination: keep exact anchor.
+                    if (hadRenderedPage) {
+                        saveProgressAtOffset(resolved);
                     }
                 });
             } catch (Throwable t) {
@@ -828,11 +845,30 @@ public class EpubReadActivity extends AppCompatActivity {
 
     private void saveProgress() {
         if (bookRecord == null || chapterCount == 0) return;
+        saveProgressAtOffset(currentOffset());
+    }
+
+    /** Persists an explicit chapter offset (exact anchor after repagination / chapter load). */
+    private void saveProgressAtOffset(int offset) {
+        if (bookRecord == null || chapterCount == 0) return;
         String label = tvHeader.getText() == null ? "" : tvHeader.getText().toString();
         if (label.isEmpty()) {
             label = "第 " + (currentChapter + 1) + "/" + chapterCount + " 章";
         }
-        db.updateProgress(bookRecord.id, currentChapter, currentOffset(), label);
+        int textLen = rendered != null ? rendered.text.length() : 0;
+        int safeOff = Math.max(0, Math.min(offset, Math.max(0, textLen)));
+        float pct = 0f;
+        if (chapterCount > 0) {
+            float perChapter = 100f / chapterCount;
+            float within = textLen > 0 ? (safeOff / (float) textLen) : 0f;
+            pct = currentChapter * perChapter + Math.max(0f, Math.min(1f, within)) * perChapter;
+        }
+        if (currentChapter >= chapterCount - 1 && !pages.isEmpty()
+                && currentPage >= pages.size() - 1) {
+            pct = 100f;
+        }
+        ReadingPositionStore.save(this, bookRecord.id, currentChapter, safeOff, label,
+                Math.max(0f, Math.min(100f, pct)));
     }
 
     private static void flattenToc(List<TocNode> nodes, int depth, List<FlatTocItem> out) {

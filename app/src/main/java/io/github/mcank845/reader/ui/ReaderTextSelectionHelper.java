@@ -6,6 +6,9 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.text.Layout;
+import android.text.Selection;
+import android.text.Spannable;
+import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.BackgroundColorSpan;
@@ -14,6 +17,7 @@ import android.view.ActionMode;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -35,17 +39,22 @@ public final class ReaderTextSelectionHelper {
         int getCurrentChapter();
         String getCurrentChapterTitle();
         int getCurrentPageStart();
+        /** Full chapter text; used to clamp selection offsets (empty/cross-paragraph safe). */
+        default CharSequence getCurrentChapterText() { return null; }
         void onTapPrev();
         void onTapCenter();
         void onTapNext();
         void onSwipeNextPage();
         void onSwipePrevPage();
         void onNotesOrBookmarksChanged();
+        /** 1.10.0: read aloud only the selected range. */
+        default void onReadAloudSelection(int absStart, int absEnd, String selected) {}
     }
 
     private static final int ID_WRITE_NOTE = 1001;
     private static final int ID_MARK_PARAGRAPH = 1002;
     private static final int ID_COPY_TEXT = 1003;
+    private static final int ID_READ_ALOUD = 1004;
 
     private static final int NOTE_BG_COLOR = 0x4D38BDF8;
     private static final int BOOKMARK_BG_COLOR = 0x2AE68A5C;
@@ -67,91 +76,34 @@ public final class ReaderTextSelectionHelper {
 
         final BookDatabaseHelper db = BookDatabaseHelper.getInstance(activity);
 
-        tvContent.setCustomSelectionActionModeCallback(new ActionMode.Callback() {
+        tvContent.setCustomSelectionActionModeCallback(new ActionMode.Callback2() {
             @Override
             public boolean onCreateActionMode(ActionMode mode, Menu menu) {
-                menu.clear();
-                menu.add(0, ID_WRITE_NOTE, 0, "写备注");
-                menu.add(0, ID_MARK_PARAGRAPH, 1, "标记段落");
-                menu.add(0, ID_COPY_TEXT, 2, "复制");
+                // Keep any system selection items and make sure our custom items exist.
+                ensureCustomMenuItems(menu, tvContent, cb, db);
                 return true;
             }
 
             @Override
             public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
-                BookRecord book = cb.getBook();
-                MenuItem bmItem = menu.findItem(ID_MARK_PARAGRAPH);
-                if (bmItem != null && book != null) {
-                    int[] range = getSelectedAbsRange(tvContent, cb.getCurrentPageStart());
-                    if (range != null) {
-                        BookBookmarkRecord existing = db.findBookmarkOverlapping(
-                                book.id, cb.getCurrentChapter(), range[0], range[1]);
-                        bmItem.setTitle(existing != null ? "取消标记" : "标记段落");
-                    } else {
-                        bmItem.setTitle("标记段落");
-                    }
-                }
+                // 1.10.0: reorder menu in onPrepareActionMode so 写备注 / 标记段落 / 朗读 sit
+                // directly on top, followed by 复制 and any system-required items (e.g. 全选/分享).
+                reorderSelectionMenu(menu, tvContent, cb, db);
                 return true;
             }
 
             @Override
             public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
-                int sRaw = tvContent.getSelectionStart();
-                int eRaw = tvContent.getSelectionEnd();
-                int selStart = Math.max(0, Math.min(sRaw, eRaw));
-                int selEnd = Math.max(selStart, Math.max(sRaw, eRaw));
-                CharSequence cs = tvContent.getText();
-                if (cs == null || selEnd <= selStart || selEnd > cs.length()) {
-                    mode.finish();
-                    return true;
-                }
-                String selected = cs.subSequence(selStart, selEnd).toString().trim();
-                int pageStart = cb.getCurrentPageStart();
-                int absStart = pageStart + selStart;
-                int absEnd = pageStart + selEnd;
-                BookRecord book = cb.getBook();
-
-                int id = item.getItemId();
-                mode.finish();
-
-                if (selected.isEmpty() || book == null) {
-                    return true;
-                }
-
-                if (id == ID_WRITE_NOTE) {
-                    NotesBookmarksDialog.showAddNoteDialogForSelection(
-                            activity, book, cb.getCurrentChapter(), cb.getCurrentChapterTitle(),
-                            absStart, absEnd, selected, cb::onNotesOrBookmarksChanged);
-                    return true;
-                } else if (id == ID_MARK_PARAGRAPH) {
-                    BookBookmarkRecord existing = db.findBookmarkOverlapping(
-                            book.id, cb.getCurrentChapter(), absStart, absEnd);
-                    if (existing != null) {
-                        db.deleteBookmark(existing.id);
-                        Toast.makeText(activity, "已取消段落书签", Toast.LENGTH_SHORT).show();
-                    } else {
-                        String snippet = selected.length() > 64
-                                ? selected.substring(0, 64).replace('\n', ' ') + "…"
-                                : selected.replace('\n', ' ');
-                        db.insertBookmark(book.id, cb.getCurrentChapter(),
-                                cb.getCurrentChapterTitle(), absStart, absEnd, snippet);
-                        Toast.makeText(activity, "已标记段落书签", Toast.LENGTH_SHORT).show();
-                    }
-                    cb.onNotesOrBookmarksChanged();
-                    return true;
-                } else if (id == ID_COPY_TEXT) {
-                    ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (cm != null) {
-                        cm.setPrimaryClip(ClipData.newPlainText("reader_quote", selected));
-                    }
-                    Toast.makeText(activity, "已复制", Toast.LENGTH_SHORT).show();
-                    return true;
-                }
-                return false;
+                return handleSelectionAction(mode, item, activity, tvContent, cb, db);
             }
 
             @Override
             public void onDestroyActionMode(ActionMode mode) {
+            }
+
+            @Override
+            public void onGetContentRect(ActionMode mode, View view, android.graphics.Rect outRect) {
+                super.onGetContentRect(mode, view, outRect);
             }
         });
 
@@ -279,6 +231,243 @@ public final class ReaderTextSelectionHelper {
             }
         }
         return ssb;
+    }
+
+    private static final class SelectionInfo {
+        final int relStart;
+        final int relEnd;
+        final int absStart;
+        final int absEnd;
+        final String selected;
+
+        SelectionInfo(int relStart, int relEnd, int absStart, int absEnd, String selected) {
+            this.relStart = relStart;
+            this.relEnd = relEnd;
+            this.absStart = absStart;
+            this.absEnd = absEnd;
+            this.selected = selected;
+        }
+    }
+
+    private static final class SystemMenuItem {
+        final int groupId;
+        final int itemId;
+        final int order;
+        final CharSequence title;
+
+        SystemMenuItem(int groupId, int itemId, int order, CharSequence title) {
+            this.groupId = groupId;
+            this.itemId = itemId;
+            this.order = order;
+            this.title = title;
+        }
+    }
+
+    private static boolean isCustomMenuId(int id) {
+        return id == ID_WRITE_NOTE || id == ID_MARK_PARAGRAPH
+                || id == ID_READ_ALOUD || id == ID_COPY_TEXT;
+    }
+
+    /**
+     * Bounds-safe selection read. Returns null for empty/collapsed/out-of-range selection and
+     * clamps both TextView offsets and chapter absolute offsets (guards stale selection after
+     * chapter change and selections spanning paragraph boundaries).
+     */
+    private static SelectionInfo getSafeSelection(TextView tv, Callbacks cb) {
+        if (tv == null || cb == null) return null;
+        CharSequence cs = tv.getText();
+        if (cs == null || cs.length() == 0) return null;
+        int sRaw = tv.getSelectionStart();
+        int eRaw = tv.getSelectionEnd();
+        if (sRaw < 0 || eRaw < 0) return null;
+        int len = cs.length();
+        int relStart = Math.max(0, Math.min(sRaw, eRaw));
+        int relEnd = Math.min(len, Math.max(sRaw, eRaw));
+        if (relEnd <= relStart) return null;
+
+        int pageStart = Math.max(0, cb.getCurrentPageStart());
+        int absStart = pageStart + relStart;
+        int absEnd = pageStart + relEnd;
+        CharSequence chapter = cb.getCurrentChapterText();
+        if (chapter != null) {
+            int chLen = chapter.length();
+            if (absStart >= chLen) return null;
+            absEnd = Math.min(absEnd, chLen);
+            if (absEnd <= absStart) return null;
+        }
+        String selected;
+        try {
+            selected = cs.subSequence(relStart, relEnd).toString().trim();
+        } catch (IndexOutOfBoundsException e) {
+            return null;
+        }
+        if (selected.isEmpty()) return null;
+        return new SelectionInfo(relStart, relEnd, absStart, absEnd, selected);
+    }
+
+    private static String bookmarkTitleFor(TextView tv, Callbacks cb, BookDatabaseHelper db) {
+        try {
+            BookRecord book = cb.getBook();
+            SelectionInfo info = getSafeSelection(tv, cb);
+            if (book == null || info == null) return "标记段落";
+            BookBookmarkRecord existing = db.findBookmarkOverlapping(
+                    book.id, cb.getCurrentChapter(), info.absStart, info.absEnd);
+            return existing != null ? "取消标记" : "标记段落";
+        } catch (Throwable ignored) {
+            return "标记段落";
+        }
+    }
+
+    private static void ensureCustomMenuItems(Menu menu, TextView tv, Callbacks cb, BookDatabaseHelper db) {
+        if (menu == null) return;
+        if (menu.findItem(ID_WRITE_NOTE) == null) {
+            menu.add(0, ID_WRITE_NOTE, 0, "写备注");
+        }
+        if (menu.findItem(ID_MARK_PARAGRAPH) == null) {
+            menu.add(0, ID_MARK_PARAGRAPH, 1, bookmarkTitleFor(tv, cb, db));
+        } else {
+            MenuItem bm = menu.findItem(ID_MARK_PARAGRAPH);
+            if (bm != null) bm.setTitle(bookmarkTitleFor(tv, cb, db));
+        }
+        if (menu.findItem(ID_READ_ALOUD) == null) {
+            menu.add(0, ID_READ_ALOUD, 2, "朗读");
+        }
+        if (menu.findItem(ID_COPY_TEXT) == null) {
+            menu.add(0, ID_COPY_TEXT, 3, "复制");
+        }
+    }
+
+    private static void reorderSelectionMenu(Menu menu, TextView tv, Callbacks cb, BookDatabaseHelper db) {
+        if (menu == null) return;
+        List<SystemMenuItem> systemItems = new java.util.ArrayList<>();
+        for (int i = 0; i < menu.size(); i++) {
+            MenuItem mi = menu.getItem(i);
+            if (mi == null) continue;
+            int id = mi.getItemId();
+            if (isCustomMenuId(id)) continue;
+            // Our custom 复制 replaces the system copy so it always sits in the top group.
+            if (id == android.R.id.copy) continue;
+            systemItems.add(new SystemMenuItem(mi.getGroupId(), id, mi.getOrder(), mi.getTitle()));
+        }
+        menu.clear();
+        SelectionInfo info = getSafeSelection(tv, cb);
+        if (info != null) {
+            menu.add(0, ID_WRITE_NOTE, 0, "写备注");
+            menu.add(0, ID_MARK_PARAGRAPH, 1, bookmarkTitleFor(tv, cb, db));
+            menu.add(0, ID_READ_ALOUD, 2, "朗读");
+            menu.add(0, ID_COPY_TEXT, 3, "复制");
+        }
+        for (int i = 0; i < systemItems.size(); i++) {
+            SystemMenuItem si = systemItems.get(i);
+            menu.add(si.groupId, si.itemId, 4 + i, si.title);
+        }
+        // Degenerate/empty selection: at least keep a safe 全选 entry when text exists.
+        if (menu.size() == 0 && tv.getText() != null && tv.getText().length() > 0) {
+            menu.add(0, android.R.id.selectAll, 0, "全选");
+        }
+    }
+
+    private static boolean handleSelectionAction(ActionMode mode, MenuItem item, Activity activity,
+                                                 TextView tvContent, Callbacks cb, BookDatabaseHelper db) {
+        int id = item.getItemId();
+        if (id == android.R.id.selectAll) {
+            selectAllSafely(tvContent);
+            return true;
+        }
+        SelectionInfo info = getSafeSelection(tvContent, cb);
+        if (info == null) {
+            if (isCustomMenuId(id) || id == android.R.id.copy || id == android.R.id.shareText) {
+                Toast.makeText(activity, "请先选择文本", Toast.LENGTH_SHORT).show();
+                mode.finish();
+                return true;
+            }
+            return false;
+        }
+        String selected = info.selected;
+        int absStart = info.absStart;
+        int absEnd = info.absEnd;
+        BookRecord book = cb.getBook();
+
+        if (id == ID_COPY_TEXT || id == android.R.id.copy) {
+            ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("reader_quote", selected));
+            }
+            Toast.makeText(activity, "已复制", Toast.LENGTH_SHORT).show();
+            mode.finish();
+            return true;
+        }
+        if (id == ID_READ_ALOUD) {
+            if (book == null) {
+                Toast.makeText(activity, "无法朗读：书籍未加载", Toast.LENGTH_SHORT).show();
+                mode.finish();
+                return true;
+            }
+            mode.finish();
+            cb.onReadAloudSelection(absStart, absEnd, selected);
+            return true;
+        }
+        if (id == android.R.id.shareText) {
+            try {
+                android.content.Intent share = new android.content.Intent(android.content.Intent.ACTION_SEND);
+                share.setType("text/plain");
+                share.putExtra(android.content.Intent.EXTRA_TEXT, selected);
+                activity.startActivity(android.content.Intent.createChooser(share, "分享所选文字"));
+            } catch (Throwable ignored) {
+            }
+            mode.finish();
+            return true;
+        }
+        if (book == null) {
+            Toast.makeText(activity, "无法操作：书籍未加载", Toast.LENGTH_SHORT).show();
+            mode.finish();
+            return true;
+        }
+        if (id == ID_WRITE_NOTE) {
+            mode.finish();
+            NotesBookmarksDialog.showAddNoteDialogForSelection(
+                    activity, book, cb.getCurrentChapter(), cb.getCurrentChapterTitle(),
+                    absStart, absEnd, selected, cb::onNotesOrBookmarksChanged);
+            return true;
+        } else if (id == ID_MARK_PARAGRAPH) {
+            mode.finish();
+            try {
+                BookBookmarkRecord existing = db.findBookmarkOverlapping(
+                        book.id, cb.getCurrentChapter(), absStart, absEnd);
+                if (existing != null) {
+                    db.deleteBookmark(existing.id);
+                    Toast.makeText(activity, "已取消段落书签", Toast.LENGTH_SHORT).show();
+                } else {
+                    String flat = selected.replace('\n', ' ');
+                    String snippet = flat.length() > 64 ? flat.substring(0, 64) + "…" : flat;
+                    db.insertBookmark(book.id, cb.getCurrentChapter(),
+                            cb.getCurrentChapterTitle(), absStart, absEnd, snippet);
+                    Toast.makeText(activity, "已标记段落书签", Toast.LENGTH_SHORT).show();
+                }
+                cb.onNotesOrBookmarksChanged();
+            } catch (Throwable t) {
+                Toast.makeText(activity, "操作失败，请重试", Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static void selectAllSafely(TextView tv) {
+        try {
+            CharSequence cs = tv.getText();
+            if (cs == null || cs.length() == 0) return;
+            int len = cs.length();
+            Spannable sp;
+            if (cs instanceof Spannable) {
+                sp = (Spannable) cs;
+            } else {
+                sp = new SpannableString(cs);
+                tv.setText(sp, TextView.BufferType.SPANNABLE);
+            }
+            Selection.setSelection(sp, 0, len);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static int[] getSelectedAbsRange(TextView tv, int pageStart) {

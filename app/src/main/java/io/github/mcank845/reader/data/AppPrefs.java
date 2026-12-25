@@ -15,7 +15,8 @@ public final class AppPrefs {
     private static final String PREF_NAME = "reader_prefs";
 
     public static final String KEY_THEME_MODE = "theme_mode"; // system | light | dark
-    public static final String KEY_SORT_MODE = "sort_mode";   // recent | title
+    public static final String KEY_SORT_MODE = "sort_mode";   // recent | added | title | author | progress
+    public static final String KEY_FILTER_MODE = "filter_mode"; // all | unread | reading | finished
     public static final String KEY_FONT_SIZE_SP = "font_size_sp";
     public static final String KEY_LINE_SPACING = "line_spacing";
     public static final String KEY_FONT_FAMILY = "font_family"; // sans | serif | mono
@@ -30,6 +31,10 @@ public final class AppPrefs {
     public static final String KEY_TTS_MODEL = "tts_model";
     public static final String KEY_TTS_VOICE = "tts_voice";
     public static final String KEY_TTS_SPEED = "tts_speed";
+    public static final String KEY_TTS_ENGINE = "tts_engine"; // openai | system
+
+    public static final String TTS_ENGINE_OPENAI = "openai";
+    public static final String TTS_ENGINE_SYSTEM = "system";
 
     public static final String THEME_SYSTEM = "system";
     public static final String THEME_LIGHT = "light";
@@ -73,11 +78,21 @@ public final class AppPrefs {
     }
 
     public static String getSortMode(Context ctx) {
-        return prefs(ctx).getString(KEY_SORT_MODE, BookDatabaseHelper.SORT_RECENT);
+        String mode = prefs(ctx).getString(KEY_SORT_MODE, BookDatabaseHelper.SORT_RECENT);
+        return BookDatabaseHelper.normalizeSortMode(mode);
     }
 
     public static void setSortMode(Context ctx, String mode) {
-        prefs(ctx).edit().putString(KEY_SORT_MODE, mode).apply();
+        prefs(ctx).edit().putString(KEY_SORT_MODE, BookDatabaseHelper.normalizeSortMode(mode)).apply();
+    }
+
+    public static String getFilterMode(Context ctx) {
+        String mode = prefs(ctx).getString(KEY_FILTER_MODE, BookDatabaseHelper.FILTER_ALL);
+        return BookDatabaseHelper.normalizeFilterMode(mode);
+    }
+
+    public static void setFilterMode(Context ctx, String mode) {
+        prefs(ctx).edit().putString(KEY_FILTER_MODE, BookDatabaseHelper.normalizeFilterMode(mode)).apply();
     }
 
     public static float getFontSizeSp(Context ctx) {
@@ -254,5 +269,16 @@ public final class AppPrefs {
     public static void setTtsSpeed(Context ctx, float speed) {
         float clamped = Math.max(0.5f, Math.min(2.0f, speed));
         prefs(ctx).edit().putFloat(KEY_TTS_SPEED, clamped).apply();
+    }
+
+    /** TTS engine selection: OpenAI-compatible endpoint or offline Android system TTS. */
+    public static String getTtsEngine(Context ctx) {
+        String e = prefs(ctx).getString(KEY_TTS_ENGINE, TTS_ENGINE_OPENAI);
+        return TTS_ENGINE_SYSTEM.equals(e) ? TTS_ENGINE_SYSTEM : TTS_ENGINE_OPENAI;
+    }
+
+    public static void setTtsEngine(Context ctx, String engine) {
+        prefs(ctx).edit().putString(KEY_TTS_ENGINE,
+                TTS_ENGINE_SYSTEM.equals(engine) ? TTS_ENGINE_SYSTEM : TTS_ENGINE_OPENAI).apply();
     }
 }

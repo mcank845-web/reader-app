@@ -15,10 +15,13 @@ import java.util.List;
  * v2 adds bookshelf folders and per-book custom cover history with safe ALTER migration.
  * v3 adds notes and bookmarks.
  * v4 adds real reading_sessions for reading statistics (1.8.0).
+ * v5 adds bookmark end_offset.
+ * v6 (1.10.0) adds personalized shelf covers, reading status/percent sorting & filtering,
+ * and soft-delete markers for undoable delete operations.
  */
 public final class BookDatabaseHelper extends SQLiteOpenHelper {
     private static final String DB_NAME = "reader_library.db";
-    private static final int DB_VERSION = 5;
+    private static final int DB_VERSION = 6;
 
     private static final String TABLE_BOOKS = "books";
     private static final String COL_ID = "id";
@@ -37,6 +40,10 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
     private static final String COL_LAST_READ_AT = "last_read_at";
     private static final String COL_ADDED_AT = "added_at";
     private static final String COL_FOLDER_ID = "folder_id";
+    private static final String COL_PERSONAL_COVER_PATH = "personal_cover_path";
+    private static final String COL_READING_STATUS = "reading_status";
+    private static final String COL_PROGRESS_PERCENT = "progress_percent";
+    private static final String COL_DELETED_AT = "deleted_at";
 
     private static final String TABLE_FOLDERS = "folders";
     private static final String COL_FOLDER_NAME = "name";
@@ -52,7 +59,35 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
     private static final String TABLE_READING_SESSIONS = "reading_sessions";
 
     public static final String SORT_RECENT = "recent";
+    public static final String SORT_ADDED = "added";
     public static final String SORT_TITLE = "title";
+    public static final String SORT_AUTHOR = "author";
+    public static final String SORT_PROGRESS = "progress";
+
+    public static final String FILTER_ALL = "all";
+    public static final String FILTER_UNREAD = "unread";
+    public static final String FILTER_READING = "reading";
+    public static final String FILTER_FINISHED = "finished";
+
+    public static final String STATUS_UNREAD = "unread";
+    public static final String STATUS_READING = "reading";
+    public static final String STATUS_FINISHED = "finished";
+
+    public static String normalizeSortMode(String mode) {
+        if (SORT_ADDED.equals(mode) || SORT_TITLE.equals(mode)
+                || SORT_AUTHOR.equals(mode) || SORT_PROGRESS.equals(mode)) {
+            return mode;
+        }
+        return SORT_RECENT;
+    }
+
+    public static String normalizeFilterMode(String mode) {
+        if (FILTER_UNREAD.equals(mode) || FILTER_READING.equals(mode)
+                || FILTER_FINISHED.equals(mode)) {
+            return mode;
+        }
+        return FILTER_ALL;
+    }
 
     private static volatile BookDatabaseHelper instance;
 
@@ -89,11 +124,16 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
                 + COL_PROGRESS_LABEL + " TEXT NOT NULL DEFAULT '', "
                 + COL_LAST_READ_AT + " INTEGER NOT NULL DEFAULT 0, "
                 + COL_ADDED_AT + " INTEGER NOT NULL DEFAULT 0, "
-                + COL_FOLDER_ID + " INTEGER"
+                + COL_FOLDER_ID + " INTEGER, "
+                + COL_PERSONAL_COVER_PATH + " TEXT, "
+                + COL_READING_STATUS + " TEXT NOT NULL DEFAULT '" + STATUS_UNREAD + "', "
+                + COL_PROGRESS_PERCENT + " REAL NOT NULL DEFAULT 0, "
+                + COL_DELETED_AT + " INTEGER NOT NULL DEFAULT 0"
                 + ")");
         createV2Tables(db);
         createV3Tables(db);
         createV4Tables(db);
+        createV6Columns(db);
     }
 
     @Override
@@ -122,6 +162,42 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
                 db.execSQL("ALTER TABLE " + TABLE_BOOKMARKS + " ADD COLUMN end_offset INTEGER NOT NULL DEFAULT 0");
             } catch (Throwable ignored) {
             }
+        }
+        if (oldVersion < 6) {
+            createV6Columns(db);
+        }
+    }
+
+    /** 1.10.0 schema v6: personalized covers, reading status/percent, and undoable soft-delete columns. */
+    private static void createV6Columns(SQLiteDatabase db) {
+        addColumnIfMissing(db, TABLE_BOOKS, COL_PERSONAL_COVER_PATH, "TEXT");
+        addColumnIfMissing(db, TABLE_BOOKS, COL_READING_STATUS,
+                "TEXT NOT NULL DEFAULT '" + STATUS_UNREAD + "'");
+        addColumnIfMissing(db, TABLE_BOOKS, COL_PROGRESS_PERCENT, "REAL NOT NULL DEFAULT 0");
+        addColumnIfMissing(db, TABLE_BOOKS, COL_DELETED_AT, "INTEGER NOT NULL DEFAULT 0");
+        addColumnIfMissing(db, TABLE_FOLDERS, COL_PERSONAL_COVER_PATH, "TEXT");
+        addColumnIfMissing(db, TABLE_FOLDERS, COL_DELETED_AT, "INTEGER NOT NULL DEFAULT 0");
+        try {
+            db.execSQL("UPDATE " + TABLE_BOOKS + " SET " + COL_READING_STATUS + " = '"
+                    + STATUS_READING + "' WHERE " + COL_LAST_READ_AT + " > 0 AND ("
+                    + COL_READING_STATUS + " IS NULL OR " + COL_READING_STATUS + " = '' OR "
+                    + COL_READING_STATUS + " = '" + STATUS_UNREAD + "')");
+        } catch (Throwable ignored) {
+        }
+        try {
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_books_deleted ON " + TABLE_BOOKS
+                    + "(" + COL_DELETED_AT + ")");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_folders_deleted ON " + TABLE_FOLDERS
+                    + "(" + COL_DELETED_AT + ")");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void addColumnIfMissing(SQLiteDatabase db, String table, String column, String definition) {
+        try {
+            db.execSQL("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+        } catch (Throwable ignored) {
+            // Column already exists (fresh onCreate includes it; ALTER is only for upgrades).
         }
     }
 
@@ -172,7 +248,9 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS " + TABLE_FOLDERS + " ("
                 + COL_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, "
                 + COL_FOLDER_NAME + " TEXT NOT NULL, "
-                + COL_FOLDER_CREATED_AT + " INTEGER NOT NULL DEFAULT 0"
+                + COL_FOLDER_CREATED_AT + " INTEGER NOT NULL DEFAULT 0, "
+                + COL_PERSONAL_COVER_PATH + " TEXT, "
+                + COL_DELETED_AT + " INTEGER NOT NULL DEFAULT 0"
                 + ")");
         db.execSQL("CREATE TABLE IF NOT EXISTS " + TABLE_COVERS + " ("
                 + COL_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -213,6 +291,14 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         } else {
             cv.putNull(COL_FOLDER_ID);
         }
+        if (book.personalCoverPath != null && !book.personalCoverPath.isEmpty()) {
+            cv.put(COL_PERSONAL_COVER_PATH, book.personalCoverPath);
+        } else {
+            cv.putNull(COL_PERSONAL_COVER_PATH);
+        }
+        cv.put(COL_READING_STATUS, book.readingStatus);
+        cv.put(COL_PROGRESS_PERCENT, book.progressPercent);
+        cv.put(COL_DELETED_AT, 0L);
         return db.insert(TABLE_BOOKS, null, cv);
     }
 
@@ -221,7 +307,7 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
             return null;
         }
         SQLiteDatabase db = getReadableDatabase();
-        try (Cursor c = db.query(TABLE_BOOKS, null, COL_SHA256 + "=?",
+        try (Cursor c = db.query(TABLE_BOOKS, null, COL_SHA256 + "=? AND " + COL_DELETED_AT + "=0",
                 new String[]{sha256}, null, null, null, "1")) {
             if (c.moveToFirst()) {
                 return fromCursor(c);
@@ -241,29 +327,25 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
-    /** Returns ALL books (including books inside folders). Used by dedup & DevDebug state. */
+    /** Returns ALL active books (including books inside folders). Used by dedup & DevDebug state. */
     public synchronized List<BookRecord> listBooks() {
-        SQLiteDatabase db = getReadableDatabase();
-        String orderBy = COL_LAST_READ_AT + " DESC, " + COL_ADDED_AT + " DESC";
-        List<BookRecord> result = new ArrayList<>();
-        try (Cursor c = db.query(TABLE_BOOKS, null, null, null, null, null, orderBy)) {
-            while (c.moveToNext()) {
-                result.add(fromCursor(c));
-            }
-        }
-        return result;
+        return queryBooks(COL_LAST_READ_AT + " DESC, " + COL_ADDED_AT + " DESC, " + COL_ID + " DESC",
+                COL_DELETED_AT + "=0");
     }
 
     public synchronized List<BookRecord> listBooks(String sortMode) {
-        return listBooks();
+        return listBooks(sortMode, FILTER_ALL);
     }
 
-    /** Returns books on the outer/root bookshelf (not inside any folder). */
-    public synchronized List<BookRecord> listRootBooks() {
+    /** Sort + SQLite WHERE filter for the bookshelf (1.10.0). */
+    public synchronized List<BookRecord> listBooks(String sortMode, String filterMode) {
+        return queryBooks(orderByForSort(sortMode), bookWhereForFilter(filterMode));
+    }
+
+    private List<BookRecord> queryBooks(String orderBy, String selection) {
         SQLiteDatabase db = getReadableDatabase();
-        String orderBy = COL_LAST_READ_AT + " DESC, " + COL_ADDED_AT + " DESC";
         List<BookRecord> result = new ArrayList<>();
-        try (Cursor c = db.query(TABLE_BOOKS, null, COL_FOLDER_ID + " IS NULL", null, null, null, orderBy)) {
+        try (Cursor c = db.query(TABLE_BOOKS, null, selection, null, null, null, orderBy)) {
             while (c.moveToNext()) {
                 result.add(fromCursor(c));
             }
@@ -271,18 +353,85 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         return result;
     }
 
-    /** Returns books belonging to the given folder. */
+    /** Returns active books on the outer/root bookshelf (not inside any folder). */
+    public synchronized List<BookRecord> listRootBooks() {
+        return listRootBooks(SORT_RECENT, FILTER_ALL);
+    }
+
+    public synchronized List<BookRecord> listRootBooks(String sortMode) {
+        return listRootBooks(sortMode, FILTER_ALL);
+    }
+
+    public synchronized List<BookRecord> listRootBooks(String sortMode, String filterMode) {
+        String base = COL_DELETED_AT + "=0 AND " + COL_FOLDER_ID + " IS NULL";
+        String where = appendStatusFilter(base, filterMode);
+        return queryBooks(orderByForSort(sortMode), where);
+    }
+
+    /** Returns active books belonging to the given folder. */
     public synchronized List<BookRecord> listBooksInFolder(long folderId) {
+        return listBooksInFolder(folderId, SORT_RECENT, FILTER_ALL);
+    }
+
+    public synchronized List<BookRecord> listBooksInFolder(long folderId, String sortMode, String filterMode) {
         SQLiteDatabase db = getReadableDatabase();
-        String orderBy = COL_LAST_READ_AT + " DESC, " + COL_ADDED_AT + " DESC";
+        String base = COL_DELETED_AT + "=0 AND " + COL_FOLDER_ID + "=?";
+        String where = appendStatusFilter(base, filterMode);
+        String orderBy = orderByForSort(sortMode);
         List<BookRecord> result = new ArrayList<>();
-        try (Cursor c = db.query(TABLE_BOOKS, null, COL_FOLDER_ID + "=?",
+        try (Cursor c = db.query(TABLE_BOOKS, null, where,
                 new String[]{String.valueOf(folderId)}, null, null, orderBy)) {
             while (c.moveToNext()) {
                 result.add(fromCursor(c));
             }
         }
         return result;
+    }
+
+    /** Total active books (used by header subtitle). */
+    public synchronized int countActiveBooks() {
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery("SELECT COUNT(*) FROM " + TABLE_BOOKS + " WHERE "
+                + COL_DELETED_AT + "=0", null)) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
+    private static String bookWhereForFilter(String filterMode) {
+        return appendStatusFilter(COL_DELETED_AT + "=0", filterMode);
+    }
+
+    private static String appendStatusFilter(String baseWhere, String filterMode) {
+        String filter = normalizeFilterMode(filterMode);
+        if (FILTER_UNREAD.equals(filter)) {
+            return baseWhere + " AND " + COL_READING_STATUS + "='" + STATUS_UNREAD + "'";
+        }
+        if (FILTER_READING.equals(filter)) {
+            return baseWhere + " AND " + COL_READING_STATUS + "='" + STATUS_READING + "'";
+        }
+        if (FILTER_FINISHED.equals(filter)) {
+            return baseWhere + " AND " + COL_READING_STATUS + "='" + STATUS_FINISHED + "'";
+        }
+        return baseWhere;
+    }
+
+    private static String orderByForSort(String sortMode) {
+        String sort = normalizeSortMode(sortMode);
+        if (SORT_ADDED.equals(sort)) {
+            return COL_ADDED_AT + " DESC, " + COL_ID + " DESC";
+        }
+        if (SORT_TITLE.equals(sort)) {
+            return COL_TITLE + " COLLATE NOCASE ASC, " + COL_ADDED_AT + " DESC";
+        }
+        if (SORT_AUTHOR.equals(sort)) {
+            return "CASE WHEN TRIM(" + COL_AUTHOR + ")='' THEN 1 ELSE 0 END ASC, "
+                    + COL_AUTHOR + " COLLATE NOCASE ASC, " + COL_TITLE + " COLLATE NOCASE ASC";
+        }
+        if (SORT_PROGRESS.equals(sort)) {
+            return COL_PROGRESS_PERCENT + " DESC, " + COL_LAST_READ_AT + " DESC, "
+                    + COL_ADDED_AT + " DESC";
+        }
+        return COL_LAST_READ_AT + " DESC, " + COL_ADDED_AT + " DESC, " + COL_ID + " DESC";
     }
 
     public synchronized boolean existsByTitleExcludingId(String title, long excludeId) {
@@ -295,7 +444,8 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         }
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT 1 FROM " + TABLE_BOOKS + " WHERE TRIM(" + COL_TITLE + ") = ? COLLATE NOCASE AND " + COL_ID + " != ? LIMIT 1",
+                "SELECT 1 FROM " + TABLE_BOOKS + " WHERE TRIM(" + COL_TITLE + ") = ? COLLATE NOCASE AND "
+                        + COL_ID + " != ? AND " + COL_DELETED_AT + "=0 LIMIT 1",
                 new String[]{trimmed, String.valueOf(excludeId)})) {
             return c.moveToFirst();
         }
@@ -308,7 +458,37 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         cv.put(COL_PROGRESS_OFFSET, Math.max(0, offset));
         cv.put(COL_PROGRESS_LABEL, label == null ? "" : label);
         cv.put(COL_LAST_READ_AT, System.currentTimeMillis());
+        cv.put(COL_READING_STATUS, STATUS_READING);
         db.update(TABLE_BOOKS, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
+    }
+
+    /**
+     * 1.10.0 progress write including completion ratio (0..100). Drives the progress sort
+     * and SQLite reading-status filter; reaching 100% marks the book as finished.
+     */
+    public synchronized void updateProgress(long id, int chapter, int offset, String label, float percent) {
+        SQLiteDatabase db = getWritableDatabase();
+        float pct = Math.max(0f, Math.min(100f, Float.isNaN(percent) ? 0f : percent));
+        ContentValues cv = new ContentValues();
+        cv.put(COL_PROGRESS_CHAPTER, Math.max(0, chapter));
+        cv.put(COL_PROGRESS_OFFSET, Math.max(0, offset));
+        cv.put(COL_PROGRESS_LABEL, label == null ? "" : label);
+        cv.put(COL_LAST_READ_AT, System.currentTimeMillis());
+        cv.put(COL_PROGRESS_PERCENT, pct);
+        cv.put(COL_READING_STATUS, pct >= 99.5f ? STATUS_FINISHED : STATUS_READING);
+        db.update(TABLE_BOOKS, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
+    }
+
+    /** Personalized full-row shelf background; never touches coverPath/originalCoverPath. */
+    public synchronized void updatePersonalCover(long bookId, String personalCoverPath) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        if (personalCoverPath != null && !personalCoverPath.trim().isEmpty()) {
+            cv.put(COL_PERSONAL_COVER_PATH, personalCoverPath.trim());
+        } else {
+            cv.putNull(COL_PERSONAL_COVER_PATH);
+        }
+        db.update(TABLE_BOOKS, cv, COL_ID + "=?", new String[]{String.valueOf(bookId)});
     }
 
     public synchronized void renameBook(long id, String newTitle) {
@@ -332,7 +512,157 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
     public synchronized void deleteBook(long id) {
         SQLiteDatabase db = getWritableDatabase();
         db.delete(TABLE_COVERS, COL_COVER_BOOK_ID + "=?", new String[]{String.valueOf(id)});
+        db.delete(TABLE_NOTES, "book_id=?", new String[]{String.valueOf(id)});
+        db.delete(TABLE_BOOKMARKS, "book_id=?", new String[]{String.valueOf(id)});
         db.delete(TABLE_BOOKS, COL_ID + "=?", new String[]{String.valueOf(id)});
+    }
+
+    // ---- 1.10.0 Undo support: soft-delete markers + finalization ----
+
+    /** Marks books as soft-deleted so the shelf hides them while undo is available. */
+    public synchronized void softDeleteBooks(Collection<Long> bookIds) {
+        if (bookIds == null || bookIds.isEmpty()) return;
+        SQLiteDatabase db = getWritableDatabase();
+        long now = System.currentTimeMillis();
+        ContentValues cv = new ContentValues();
+        cv.put(COL_DELETED_AT, now);
+        for (Long id : bookIds) {
+            if (id != null) {
+                db.update(TABLE_BOOKS, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
+            }
+        }
+    }
+
+    public synchronized void restoreSoftDeletedBooks(Collection<Long> bookIds) {
+        if (bookIds == null || bookIds.isEmpty()) return;
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put(COL_DELETED_AT, 0L);
+        for (Long id : bookIds) {
+            if (id != null) {
+                db.update(TABLE_BOOKS, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
+            }
+        }
+    }
+
+    public synchronized List<BookRecord> listSoftDeletedBooks() {
+        return queryBooks(COL_DELETED_AT + " ASC, " + COL_ID + " ASC", COL_DELETED_AT + ">0");
+    }
+
+    public synchronized void finalizeDeletedBook(long id) {
+        deleteBook(id);
+    }
+
+    /** Marks a folder as soft-deleted and releases its books to the root shelf immediately. */
+    public synchronized void softDeleteFolder(long folderId) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put(COL_DELETED_AT, System.currentTimeMillis());
+            db.update(TABLE_FOLDERS, cv, COL_ID + "=?", new String[]{String.valueOf(folderId)});
+            ContentValues release = new ContentValues();
+            release.putNull(COL_FOLDER_ID);
+            db.update(TABLE_BOOKS, release, COL_FOLDER_ID + "=?", new String[]{String.valueOf(folderId)});
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    /** Undoes softDeleteFolder: restores the folder and moves its captured books back into it. */
+    public synchronized void restoreSoftDeletedFolder(long folderId, Collection<Long> bookIds) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put(COL_DELETED_AT, 0L);
+            db.update(TABLE_FOLDERS, cv, COL_ID + "=?", new String[]{String.valueOf(folderId)});
+            if (bookIds != null && !bookIds.isEmpty()) {
+                ContentValues back = new ContentValues();
+                back.put(COL_FOLDER_ID, folderId);
+                for (Long id : bookIds) {
+                    if (id != null) {
+                        db.update(TABLE_BOOKS, back, COL_ID + "=? AND " + COL_DELETED_AT + "=0",
+                                new String[]{String.valueOf(id)});
+                    }
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public synchronized List<Long> listBookIdsInFolder(long folderId) {
+        List<Long> out = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.query(TABLE_BOOKS, new String[]{COL_ID},
+                COL_FOLDER_ID + "=? AND " + COL_DELETED_AT + "=0",
+                new String[]{String.valueOf(folderId)}, null, null, null)) {
+            while (c.moveToNext()) {
+                out.add(c.getLong(0));
+            }
+        }
+        return out;
+    }
+
+    public synchronized List<FolderRecord> listSoftDeletedFolders() {
+        SQLiteDatabase db = getReadableDatabase();
+        List<FolderRecord> result = new ArrayList<>();
+        String sql = "SELECT f." + COL_ID + ", f." + COL_FOLDER_NAME + ", f." + COL_FOLDER_CREATED_AT
+                + ", 0, f." + COL_PERSONAL_COVER_PATH + ", f." + COL_DELETED_AT
+                + " FROM " + TABLE_FOLDERS + " f WHERE f." + COL_DELETED_AT + ">0 ORDER BY f." + COL_ID + " ASC";
+        try (Cursor c = db.rawQuery(sql, null)) {
+            while (c.moveToNext()) {
+                result.add(new FolderRecord(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3),
+                        c.isNull(4) ? null : c.getString(4), c.getLong(5)));
+            }
+        }
+        return result;
+    }
+
+    public synchronized void finalizeDeletedFolder(long folderId) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.delete(TABLE_FOLDERS, COL_ID + "=? AND " + COL_DELETED_AT + ">0",
+                new String[]{String.valueOf(folderId)});
+    }
+
+    /** Personalized full-row folder background; independent from books' covers. */
+    public synchronized void updateFolderPersonalCover(long folderId, String personalCoverPath) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        if (personalCoverPath != null && !personalCoverPath.trim().isEmpty()) {
+            cv.put(COL_PERSONAL_COVER_PATH, personalCoverPath.trim());
+        } else {
+            cv.putNull(COL_PERSONAL_COVER_PATH);
+        }
+        db.update(TABLE_FOLDERS, cv, COL_ID + "=?", new String[]{String.valueOf(folderId)});
+    }
+
+    // ---- Atomic restore transaction bridge (used by BackupHelper rollback) ----
+
+    public synchronized void beginRestoreBatch() {
+        getWritableDatabase().beginTransaction();
+    }
+
+    public synchronized void markRestoreBatchSuccessful() {
+        getWritableDatabase().setTransactionSuccessful();
+    }
+
+    public synchronized void endRestoreBatch() {
+        getWritableDatabase().endTransaction();
+    }
+
+    /** Deletes all rows without opening an inner transaction (caller owns the transaction). */
+    public synchronized void clearAllDataInBatch() {
+        SQLiteDatabase db = getWritableDatabase();
+        db.delete(TABLE_COVERS, null, null);
+        db.delete(TABLE_NOTES, null, null);
+        db.delete(TABLE_BOOKMARKS, null, null);
+        db.delete(TABLE_READING_SESSIONS, null, null);
+        db.delete(TABLE_BOOKS, null, null);
+        db.delete(TABLE_FOLDERS, null, null);
     }
 
     // ---- Folders (1.2.0) ----
@@ -341,15 +671,19 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         SQLiteDatabase db = getReadableDatabase();
         List<FolderRecord> result = new ArrayList<>();
         String sql = "SELECT f." + COL_ID + ", f." + COL_FOLDER_NAME + ", f." + COL_FOLDER_CREATED_AT
-                + ", (SELECT COUNT(*) FROM " + TABLE_BOOKS + " b WHERE b." + COL_FOLDER_ID + " = f." + COL_ID + ") AS cnt "
-                + "FROM " + TABLE_FOLDERS + " f ORDER BY f." + COL_FOLDER_CREATED_AT + " DESC, f." + COL_ID + " DESC";
+                + ", (SELECT COUNT(*) FROM " + TABLE_BOOKS + " b WHERE b." + COL_FOLDER_ID + " = f." + COL_ID
+                + " AND b." + COL_DELETED_AT + "=0) AS cnt, f." + COL_PERSONAL_COVER_PATH + ", f." + COL_DELETED_AT
+                + " FROM " + TABLE_FOLDERS + " f WHERE f." + COL_DELETED_AT + "=0"
+                + " ORDER BY f." + COL_FOLDER_CREATED_AT + " DESC, f." + COL_ID + " DESC";
         try (Cursor c = db.rawQuery(sql, null)) {
             while (c.moveToNext()) {
                 result.add(new FolderRecord(
                         c.getLong(0),
                         c.getString(1),
                         c.getLong(2),
-                        c.getInt(3)
+                        c.getInt(3),
+                        c.isNull(4) ? null : c.getString(4),
+                        c.getLong(5)
                 ));
             }
         }
@@ -359,11 +693,13 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
     public synchronized FolderRecord getFolderById(long id) {
         SQLiteDatabase db = getReadableDatabase();
         String sql = "SELECT f." + COL_ID + ", f." + COL_FOLDER_NAME + ", f." + COL_FOLDER_CREATED_AT
-                + ", (SELECT COUNT(*) FROM " + TABLE_BOOKS + " b WHERE b." + COL_FOLDER_ID + " = f." + COL_ID + ") AS cnt "
-                + "FROM " + TABLE_FOLDERS + " f WHERE f." + COL_ID + " = ? LIMIT 1";
+                + ", (SELECT COUNT(*) FROM " + TABLE_BOOKS + " b WHERE b." + COL_FOLDER_ID + " = f." + COL_ID
+                + " AND b." + COL_DELETED_AT + "=0) AS cnt, f." + COL_PERSONAL_COVER_PATH + ", f." + COL_DELETED_AT
+                + " FROM " + TABLE_FOLDERS + " f WHERE f." + COL_ID + " = ? AND f." + COL_DELETED_AT + "=0 LIMIT 1";
         try (Cursor c = db.rawQuery(sql, new String[]{String.valueOf(id)})) {
             if (c.moveToFirst()) {
-                return new FolderRecord(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3));
+                return new FolderRecord(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3),
+                        c.isNull(4) ? null : c.getString(4), c.getLong(5));
             }
             return null;
         }
@@ -375,7 +711,8 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         if (trimmed.isEmpty()) return false;
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT 1 FROM " + TABLE_FOLDERS + " WHERE TRIM(" + COL_FOLDER_NAME + ") = ? COLLATE NOCASE AND " + COL_ID + " != ? LIMIT 1",
+                "SELECT 1 FROM " + TABLE_FOLDERS + " WHERE TRIM(" + COL_FOLDER_NAME + ") = ? COLLATE NOCASE AND "
+                        + COL_ID + " != ? AND " + COL_DELETED_AT + "=0 LIMIT 1",
                 new String[]{trimmed, String.valueOf(excludeId)})) {
             return c.moveToFirst();
         }
@@ -394,7 +731,8 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
                 "SELECT " + COL_ID + "," + COL_FOLDER_NAME + "," + COL_FOLDER_CREATED_AT
-                        + " FROM " + TABLE_FOLDERS + " WHERE TRIM(" + COL_FOLDER_NAME + ") = ? COLLATE NOCASE LIMIT 1",
+                        + " FROM " + TABLE_FOLDERS + " WHERE TRIM(" + COL_FOLDER_NAME + ") = ? COLLATE NOCASE AND "
+                        + COL_DELETED_AT + "=0 LIMIT 1",
                 new String[]{name.trim()})) {
             if (c.moveToFirst()) {
                 return new FolderRecord(c.getLong(0), c.getString(1), c.getLong(2), 0);
@@ -684,6 +1022,10 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
     private static BookRecord fromCursor(Cursor c) {
         int origCoverIdx = c.getColumnIndex(COL_ORIGINAL_COVER_PATH);
         int folderIdx = c.getColumnIndex(COL_FOLDER_ID);
+        int personalIdx = c.getColumnIndex(COL_PERSONAL_COVER_PATH);
+        int statusIdx = c.getColumnIndex(COL_READING_STATUS);
+        int percentIdx = c.getColumnIndex(COL_PROGRESS_PERCENT);
+        int deletedIdx = c.getColumnIndex(COL_DELETED_AT);
         return new BookRecord(
                 c.getLong(c.getColumnIndexOrThrow(COL_ID)),
                 c.getString(c.getColumnIndexOrThrow(COL_TITLE)),
@@ -703,7 +1045,11 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
                 c.getLong(c.getColumnIndexOrThrow(COL_LAST_READ_AT)),
                 c.getLong(c.getColumnIndexOrThrow(COL_ADDED_AT)),
                 (folderIdx < 0 || c.isNull(folderIdx))
-                        ? null : c.getLong(folderIdx)
+                        ? null : c.getLong(folderIdx),
+                (personalIdx < 0 || c.isNull(personalIdx)) ? null : c.getString(personalIdx),
+                statusIdx < 0 ? STATUS_UNREAD : c.getString(statusIdx),
+                percentIdx < 0 ? 0f : c.getFloat(percentIdx),
+                deletedIdx < 0 ? 0L : c.getLong(deletedIdx)
         );
     }
 }

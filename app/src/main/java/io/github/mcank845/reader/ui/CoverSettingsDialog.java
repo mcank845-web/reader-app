@@ -41,6 +41,12 @@ final class CoverSettingsDialog {
     interface Listener {
         void onPickNewCover(BookRecord book);
         void onSelectCover(BookRecord book, String coverPath);
+        /** 1.10.0 personalized full-row shelf background: pick + crop a local image. */
+        void onChangePersonalCover(BookRecord book);
+        /** Removes the personalized background only; book cover untouched. */
+        void onClearPersonalCover(BookRecord book);
+        /** Resets the row to default appearance; book cover untouched. */
+        void onRestoreDefaultPersonalCover(BookRecord book);
     }
 
     private static final class Option {
@@ -117,6 +123,23 @@ final class CoverSettingsDialog {
         root.findViewById(R.id.btn_add_cover).setOnClickListener(v -> {
             dialog.dismiss();
             listener.onPickNewCover(book);
+        });
+
+        // 1.10.0 personalized full-row background section (independent from the 54x72 cover)
+        ImageView ivPersonalPreview = root.findViewById(R.id.iv_personal_cover_preview);
+        TextView tvPersonalPlaceholder = root.findViewById(R.id.tv_personal_cover_placeholder);
+        bindPreview(ivPersonalPreview, tvPersonalPlaceholder, book.personalCoverPath);
+        root.findViewById(R.id.btn_personal_change).setOnClickListener(v -> {
+            dialog.dismiss();
+            listener.onChangePersonalCover(book);
+        });
+        root.findViewById(R.id.btn_personal_clear).setOnClickListener(v -> {
+            dialog.dismiss();
+            listener.onClearPersonalCover(book);
+        });
+        root.findViewById(R.id.btn_personal_default).setOnClickListener(v -> {
+            dialog.dismiss();
+            listener.onRestoreDefaultPersonalCover(book);
         });
 
         dialog.show();

@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.util.Log;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.UUID;
@@ -101,6 +102,109 @@ public final class CoverManager {
 
     public static void deleteAllForBook(Context context, long bookId) {
         deleteDir(getBookCoverDir(context, bookId));
+    }
+
+    // ---- 1.10.0 Personalized full-row shelf covers (strictly independent from 54x72 book covers) ----
+
+    private static final String PERSONAL_COVERS_DIR = "personal_covers";
+
+    public static File getPersonalCoverRoot(Context context) {
+        return new File(context.getFilesDir(), PERSONAL_COVERS_DIR);
+    }
+
+    /** Saves an already-cropped horizontal bitmap into app-private files/personal_covers/. */
+    public static String savePersonalCover(Context context, String key, Bitmap cropped) {
+        if (context == null || cropped == null || cropped.isRecycled()) return null;
+        File root = getPersonalCoverRoot(context);
+        if (!root.exists() && !root.mkdirs()) return null;
+        Bitmap toSave = cropped;
+        try {
+            if (cropped.getWidth() > 1600) {
+                int tw = 1600;
+                int th = Math.max(1, Math.round(cropped.getHeight() * (1600f / cropped.getWidth())));
+                toSave = Bitmap.createScaledBitmap(cropped, tw, th, true);
+            }
+            String safeKey = sanitizeKey(key);
+            String fileName = safeKey + "_" + System.currentTimeMillis() + "_"
+                    + UUID.randomUUID().toString().substring(0, 8) + ".jpg";
+            File outFile = new File(root, fileName);
+            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                toSave.compress(Bitmap.CompressFormat.JPEG, 92, fos);
+                fos.flush();
+            }
+            Log.i(TAG, "saved personal cover bytes=" + outFile.length());
+            return outFile.getAbsolutePath();
+        } catch (Throwable t) {
+            Log.w(TAG, "savePersonalCover failed: " + t.getClass().getSimpleName());
+            return null;
+        } finally {
+            if (toSave != null && toSave != cropped && !toSave.isRecycled()) {
+                toSave.recycle();
+            }
+        }
+    }
+
+    /** Copies a restored personal cover file into app-private storage; returns its absolute path. */
+    public static String copyIntoPersonalCoverDir(Context context, File src, String safePrefix) throws java.io.IOException {
+        if (context == null || src == null || !src.isFile()) return null;
+        File root = getPersonalCoverRoot(context);
+        if (!root.exists() && !root.mkdirs()) return null;
+        String fileName = sanitizeKey(safePrefix) + "_" + System.currentTimeMillis() + "_"
+                + UUID.randomUUID().toString().substring(0, 8) + ".jpg";
+        File dst = new File(root, fileName);
+        try (FileInputStream fis = new FileInputStream(src);
+             FileOutputStream fos = new FileOutputStream(dst)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                fos.write(buf, 0, n);
+            }
+            fos.flush();
+        }
+        return dst.getAbsolutePath();
+    }
+
+    /** Deletes a single personalized cover file only if it lives inside files/personal_covers/. */
+    public static void deletePersonalCoverFile(Context context, String path) {
+        if (context == null || path == null || path.trim().isEmpty()) return;
+        try {
+            File root = getPersonalCoverRoot(context);
+            File f = new File(path.trim());
+            String rootCanon = root.getCanonicalPath();
+            String fileCanon = f.getCanonicalPath();
+            if (fileCanon.startsWith(rootCanon + File.separator) && f.isFile()) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Deletes every personalized cover file belonging to a target key (book_<id> / folder_<id>). */
+    public static void deleteAllPersonalCoversForKey(Context context, String key) {
+        if (context == null || key == null || key.trim().isEmpty()) return;
+        try {
+            File root = getPersonalCoverRoot(context);
+            if (!root.isDirectory()) return;
+            String rootCanon = root.getCanonicalPath();
+            String prefix = sanitizeKey(key) + "_";
+            File[] children = root.listFiles();
+            if (children == null) return;
+            for (File c : children) {
+                if (c == null || !c.isFile() || !c.getName().startsWith(prefix)) continue;
+                String canon = c.getCanonicalPath();
+                if (canon.startsWith(rootCanon + File.separator)) {
+                    //noinspection ResultOfMethodCallIgnored
+                    c.delete();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String sanitizeKey(String key) {
+        if (key == null || key.trim().isEmpty()) return "item";
+        return key.trim().replaceAll("[^A-Za-z0-9_\\-]", "_");
     }
 
     private static void deleteDir(File dir) {
