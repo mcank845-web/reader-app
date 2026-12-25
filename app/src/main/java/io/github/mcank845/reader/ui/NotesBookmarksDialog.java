@@ -51,6 +51,8 @@ public final class NotesBookmarksDialog {
         void jumpToPosition(int chapterIndex, int offset);
         void onNotesChanged();
         void requestExportNotes(boolean markdown);
+        /** Full chapter text used to compute robust anchors (1.12.0). */
+        default CharSequence getCurrentChapterText() { return null; }
     }
 
     private NotesBookmarksDialog() {
@@ -93,8 +95,18 @@ public final class NotesBookmarksDialog {
                                                      int chapterIndex, String chapterTitle,
                                                      int startOffset, int endOffset, String quoteText,
                                                      Runnable onChanged) {
+        showAddNoteDialogForSelection(activity, book, chapterIndex, chapterTitle,
+                startOffset, endOffset, quoteText, null, onChanged);
+    }
+
+    /** 1.12.0 anchor-aware note editor entry. */
+    public static void showAddNoteDialogForSelection(Activity activity, BookRecord book,
+                                                     int chapterIndex, String chapterTitle,
+                                                     int startOffset, int endOffset, String quoteText,
+                                                     CharSequence chapterText, Runnable onChanged) {
         if (book == null || quoteText == null || quoteText.trim().isEmpty()) return;
-        openNoteEditor(activity, book, chapterIndex, chapterTitle, startOffset, endOffset, quoteText.trim(), null, onChanged);
+        openNoteEditor(activity, book, chapterIndex, chapterTitle, startOffset, endOffset,
+                quoteText.trim(), null, chapterText, onChanged);
     }
 
     /** Called when user taps an existing highlighted note span in the reader. */
@@ -134,7 +146,7 @@ public final class NotesBookmarksDialog {
                 .setView(scroll)
                 .setPositiveButton("编辑", (d, w) ->
                         openNoteEditor(activity, null, note.chapterIndex, note.chapterTitle,
-                                note.startOffset, note.endOffset, note.quoteText, note, onChanged))
+                                note.startOffset, note.endOffset, note.quoteText, note, null, onChanged))
                 .setNegativeButton("删除", (d, w) -> {
                     BookDatabaseHelper.getInstance(activity).deleteNote(note.id);
                     Toast.makeText(activity, "已删除备注", Toast.LENGTH_SHORT).show();
@@ -187,9 +199,10 @@ public final class NotesBookmarksDialog {
                             .setItems(new String[]{"写备注", "标记段落（书签）"}, (d2, act) -> {
                                 BookDatabaseHelper db = BookDatabaseHelper.getInstance(activity);
                                 if (act == 0) {
+                                    CharSequence chapterText = host.getCurrentChapterText();
                                     openNoteEditor(activity, book, host.getCurrentChapter(),
                                             host.getCurrentChapterTitle(), range[0], range[1],
-                                            fullQuote, null, host::onNotesChanged);
+                                            fullQuote, null, chapterText, host::onNotesChanged);
                                 } else {
                                     BookBookmarkRecord existing = db.findBookmarkOverlapping(
                                             book.id, host.getCurrentChapter(), range[0], range[1]);
@@ -200,8 +213,14 @@ public final class NotesBookmarksDialog {
                                         String snippet = fullQuote.length() > 64
                                                 ? fullQuote.substring(0, 64).replace('\n', ' ') + "…"
                                                 : fullQuote.replace('\n', ' ');
+                                        CharSequence chText = host.getCurrentChapterText();
+                                        String anchorHash = io.github.mcank845.reader.util.AnchorLocator
+                                                .computeHash(chText, range[0], range[1], fullQuote);
+                                        float anchorPercent = io.github.mcank845.reader.util.AnchorLocator
+                                                .percentOf(chText, range[0]);
                                         db.insertBookmark(book.id, host.getCurrentChapter(),
-                                                host.getCurrentChapterTitle(), range[0], range[1], snippet);
+                                                host.getCurrentChapterTitle(), range[0], range[1], snippet,
+                                                anchorHash, anchorPercent);
                                         Toast.makeText(activity, "已标记段落书签", Toast.LENGTH_SHORT).show();
                                     }
                                     host.onNotesChanged();
@@ -214,7 +233,7 @@ public final class NotesBookmarksDialog {
 
     private static void openNoteEditor(Activity activity, BookRecord book, int chapterIndex, String chapterTitle,
                                        int startOffset, int endOffset, String quoteText,
-                                       BookNoteRecord editingNote, Runnable onChanged) {
+                                       BookNoteRecord editingNote, CharSequence chapterText, Runnable onChanged) {
         float dp = activity.getResources().getDisplayMetrics().density;
         ScrollView scroll = new ScrollView(activity);
         LinearLayout box = new LinearLayout(activity);
@@ -252,8 +271,12 @@ public final class NotesBookmarksDialog {
                         db.updateNote(editingNote.id, note);
                         Toast.makeText(activity, "备注已更新", Toast.LENGTH_SHORT).show();
                     } else if (book != null) {
+                        String anchorHash = io.github.mcank845.reader.util.AnchorLocator
+                                .computeHash(chapterText, startOffset, endOffset, quoteText);
+                        float anchorPercent = io.github.mcank845.reader.util.AnchorLocator
+                                .percentOf(chapterText, startOffset);
                         db.insertNote(book.id, chapterIndex, chapterTitle,
-                                startOffset, endOffset, quoteText, note);
+                                startOffset, endOffset, quoteText, note, anchorHash, anchorPercent);
                         Toast.makeText(activity, "已保存备注", Toast.LENGTH_SHORT).show();
                     }
                     if (onChanged != null) onChanged.run();
@@ -394,7 +417,8 @@ public final class NotesBookmarksDialog {
                             btnEdit.setOnClickListener(v -> {
                                 dialog.dismiss();
                                 openNoteEditor(activity, book, n.chapterIndex, n.chapterTitle,
-                                        n.startOffset, n.endOffset, n.quoteText, n, host::onNotesChanged);
+                                        n.startOffset, n.endOffset, n.quoteText, n, host.getCurrentChapterText(),
+                                        host::onNotesChanged);
                             });
                             TextView btnDel = makeOpBtn(activity, "删除", R.color.archive_text_secondary, dp);
                             btnDel.setOnClickListener(v -> {

@@ -49,6 +49,8 @@ public final class ReaderTextSelectionHelper {
         void onNotesOrBookmarksChanged();
         /** 1.10.0: read aloud only the selected range. */
         default void onReadAloudSelection(int absStart, int absEnd, String selected) {}
+        /** 1.12.0: EPUB footnote/internal link tap. Return true when handled. */
+        default boolean onLinkTap(int absOffsetInChapter) { return false; }
     }
 
     private static final int ID_WRITE_NOTE = 1001;
@@ -161,6 +163,9 @@ public final class ReaderTextSelectionHelper {
                             BookRecord book = cb.getBook();
                             if (book != null) {
                                 int absOff = resolveTappedOffset(tvContent, event.getX(), event.getY(), cb.getCurrentPageStart());
+                                if (absOff >= 0 && cb.onLinkTap(absOff)) {
+                                    return true;
+                                }
                                 if (absOff >= 0) {
                                     List<BookNoteRecord> chNotes = db.listNotesForChapter(book.id, cb.getCurrentChapter());
                                     for (BookNoteRecord note : chNotes) {
@@ -427,7 +432,7 @@ public final class ReaderTextSelectionHelper {
             mode.finish();
             NotesBookmarksDialog.showAddNoteDialogForSelection(
                     activity, book, cb.getCurrentChapter(), cb.getCurrentChapterTitle(),
-                    absStart, absEnd, selected, cb::onNotesOrBookmarksChanged);
+                    absStart, absEnd, selected, cb.getCurrentChapterText(), cb::onNotesOrBookmarksChanged);
             return true;
         } else if (id == ID_MARK_PARAGRAPH) {
             mode.finish();
@@ -440,8 +445,13 @@ public final class ReaderTextSelectionHelper {
                 } else {
                     String flat = selected.replace('\n', ' ');
                     String snippet = flat.length() > 64 ? flat.substring(0, 64) + "…" : flat;
+                    CharSequence chText = cb.getCurrentChapterText();
+                    String anchorHash = io.github.mcank845.reader.util.AnchorLocator
+                            .computeHash(chText, absStart, absEnd, selected);
+                    float anchorPercent = io.github.mcank845.reader.util.AnchorLocator
+                            .percentOf(chText, absStart);
                     db.insertBookmark(book.id, cb.getCurrentChapter(),
-                            cb.getCurrentChapterTitle(), absStart, absEnd, snippet);
+                            cb.getCurrentChapterTitle(), absStart, absEnd, snippet, anchorHash, anchorPercent);
                     Toast.makeText(activity, "已标记段落书签", Toast.LENGTH_SHORT).show();
                 }
                 cb.onNotesOrBookmarksChanged();
@@ -451,6 +461,43 @@ public final class ReaderTextSelectionHelper {
             return true;
         }
         return false;
+    }
+
+    /**
+     * 1.12.0: verifies stored note/bookmark anchors for a freshly loaded chapter against the
+     * current full chapter text and persists corrections when offsets drifted.
+     */
+    public static void reconcileChapterAnchors(BookDatabaseHelper db, long bookId, int chapterIndex,
+                                               CharSequence chapterText) {
+        if (db == null || chapterText == null || chapterText.length() == 0) return;
+        try {
+            List<BookNoteRecord> notes = db.listNotesForChapter(bookId, chapterIndex);
+            for (BookNoteRecord n : notes) {
+                int[] r = io.github.mcank845.reader.util.AnchorLocator.resolveRange(
+                        chapterText, n.startOffset, n.endOffset, n.quoteText, n.anchorHash, n.anchorPercent);
+                String newHash = io.github.mcank845.reader.util.AnchorLocator
+                        .computeHash(chapterText, r[0], r[1], n.quoteText);
+                float newPct = io.github.mcank845.reader.util.AnchorLocator.percentOf(chapterText, r[0]);
+                if (r[0] != n.startOffset || r[1] != n.endOffset
+                        || !newHash.equals(n.anchorHash) || Math.abs(newPct - n.anchorPercent) > 0.0005f) {
+                    db.updateNoteAnchor(n.id, chapterIndex, n.chapterTitle, r[0], r[1], newHash, newPct);
+                }
+            }
+            List<BookBookmarkRecord> bookmarks = db.listBookmarksForChapter(bookId, chapterIndex);
+            for (BookBookmarkRecord b : bookmarks) {
+                int[] r = io.github.mcank845.reader.util.AnchorLocator.resolveRange(
+                        chapterText, b.offset, b.endOffset, b.snippet, b.anchorHash, b.anchorPercent);
+                String newHash = io.github.mcank845.reader.util.AnchorLocator
+                        .computeHash(chapterText, r[0], r[1], b.snippet);
+                float newPct = io.github.mcank845.reader.util.AnchorLocator.percentOf(chapterText, r[0]);
+                if (r[0] != b.offset || r[1] != b.endOffset
+                        || !newHash.equals(b.anchorHash) || Math.abs(newPct - b.anchorPercent) > 0.0005f) {
+                    db.updateBookmarkAnchor(b.id, chapterIndex, b.chapterTitle, r[0], r[1], b.snippet,
+                            newHash, newPct);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void selectAllSafely(TextView tv) {

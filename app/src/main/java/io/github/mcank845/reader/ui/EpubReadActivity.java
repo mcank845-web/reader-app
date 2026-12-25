@@ -180,6 +180,8 @@ public class EpubReadActivity extends AppCompatActivity {
 
         toolbar.setTitle(bookRecord.title);
         toolbar.setNavigationOnClickListener(v -> finish());
+        View txtResplitBtn = findViewById(R.id.btn_txt_resplit);
+        if (txtResplitBtn != null) txtResplitBtn.setVisibility(View.GONE);
 
         undoBar = new ReaderUndoBar(this);
         edgeBrightnessGesture = new ReaderEdgeBrightnessGesture(this, new ReaderEdgeBrightnessGesture.Host() {
@@ -213,6 +215,9 @@ public class EpubReadActivity extends AppCompatActivity {
             @Override public void onTapNext() { onTapNextZone(); }
             @Override public void onSwipeNextPage() { turnNextPage(); }
             @Override public void onSwipePrevPage() { turnPrevPage(); }
+            @Override public boolean onLinkTap(int absOffsetInChapter) {
+                return handleEpubLinkTap(absOffsetInChapter);
+            }
             @Override public void onNotesOrBookmarksChanged() { renderCurrentPage(); }
         });
         findViewById(R.id.btn_prev_chapter).setOnClickListener(v -> loadChapterWithUndo(currentChapter - 1, 0, null));
@@ -602,6 +607,9 @@ public class EpubReadActivity extends AppCompatActivity {
                     currentPage = targetPage;
                     observedChapterLengths.put(chapterIndex, rc.text == null ? 0 : rc.text.length());
                     tvHeader.setText(ref.getTitle());
+                    if (bookRecord != null) {
+                        ReaderTextSelectionHelper.reconcileChapterAnchors(db, bookRecord.id, chapterIndex, rc.text);
+                    }
                     renderCurrentPage(countPageTurn);
                     saveProgressAtOffset(resolvedOffset);
                     if (countPageTurn) {
@@ -818,6 +826,77 @@ public class EpubReadActivity extends AppCompatActivity {
         updateSystemBarIcons();
     }
 
+    // --- 1.12.0 EPUB footnote / internal link popup ---
+
+    private boolean handleEpubLinkTap(int absOffset) {
+        if (rendered == null || overlaysVisible) return false;
+        EpubChapterRenderer.LinkSpan link = rendered.findLinkAt(absOffset);
+        if (link == null) return false;
+        if (link.external) return true; // external links ignored
+        int targetChapter = link.chapterIndex >= 0 ? link.chapterIndex : currentChapter;
+        if (targetChapter < 0 || targetChapter >= chapterCount) {
+            Toast.makeText(this, "无法解析该链接", Toast.LENGTH_SHORT).show();
+            return true;
+        }
+        final boolean crossChapter = targetChapter != currentChapter;
+        final String dialogTitle = crossChapter ? "脚注" : "内部链接";
+        if (!crossChapter) {
+            int offset = rendered.findAnchorOffset(link.anchor);
+            String chTitle = tvHeader.getText() == null ? "" : tvHeader.getText().toString();
+            showLinkDialog(dialogTitle, chTitle, rendered.text, offset, false, targetChapter, link.anchor);
+            return true;
+        }
+        final EpubBook book = epubBook;
+        if (book == null) return true;
+        final int tw = Math.max(240, tvContent.getWidth());
+        final int th = Math.max(240, tvContent.getHeight());
+        executor.execute(() -> {
+            try {
+                EpubChapterRenderer.RenderedChapter rc = EpubChapterRenderer.render(book, targetChapter,
+                        getResources(), tw, th);
+                final int offset = rc.findAnchorOffset(link.anchor);
+                String title = book.getChapter(targetChapter).getTitle();
+                final String chTitle = (title == null || title.isEmpty())
+                        ? ("第 " + (targetChapter + 1) + " 章") : title;
+                final Spanned targetText = rc.text;
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    showLinkDialog(dialogTitle, chTitle, targetText, offset, true, targetChapter, link.anchor);
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    Toast.makeText(this, "读取链接目标失败", Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
+        return true;
+    }
+
+    private void showLinkDialog(String dialogTitle, String chapterTitle, CharSequence targetText,
+                                int targetOffset, boolean crossChapter, int targetChapter, String anchor) {
+        int len = targetText == null ? 0 : targetText.length();
+        int s = Math.max(0, Math.min(targetOffset, len));
+        int e = Math.min(len, s + 260);
+        String excerpt = e > s ? targetText.subSequence(s, e).toString() : "";
+        excerpt = excerpt.replaceAll("\\s+", " ").trim();
+        if (excerpt.isEmpty()) excerpt = "（这里没有可显示的注释文本）";
+        if (e < len) excerpt = excerpt + "…";
+        String message = chapterTitle + "\n\n" + excerpt;
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(dialogTitle)
+                .setMessage(message)
+                .setNegativeButton("关闭", null)
+                .setPositiveButton("跳转", (d, w) -> {
+                    if (crossChapter) {
+                        loadChapterWithUndo(targetChapter, 0, (anchor == null || anchor.isEmpty()) ? null : anchor);
+                    } else {
+                        jumpWithinChapterWithUndo(s);
+                    }
+                });
+        b.show();
+    }
+
     private void showNotesMenu() {
         NotesBookmarksDialog.showMenu(this, new NotesBookmarksDialog.Host() {
             @Override public BookRecord getBook() { return bookRecord; }
@@ -832,6 +911,9 @@ public class EpubReadActivity extends AppCompatActivity {
                 return pages.isEmpty() ? 0 : pages.get(Math.max(0, Math.min(currentPage, pages.size() - 1))).getEnd();
             }
             @Override public CharSequence getCurrentPageText() { return tvContent.getText(); }
+            @Override public CharSequence getCurrentChapterText() {
+                return rendered != null ? rendered.text : "";
+            }
             @Override public void jumpToPosition(int chapterIndex, int offset) {
                 if (chapterIndex == currentChapter && rendered != null) {
                     jumpWithinChapterWithUndo(offset);

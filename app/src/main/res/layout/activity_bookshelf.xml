@@ -154,6 +154,25 @@
             android:layout_height="0.5dp"
             android:background="@color/archive_divider" />
 
+        <!-- 1.12.0 Nested folder breadcrumb: root > folder > subfolder, every crumb is clickable -->
+        <HorizontalScrollView
+            android:id="@+id/breadcrumb_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/breadcrumb_bar"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp" />
+        </HorizontalScrollView>
+
         <!-- Bookshelf search bar -->
         <LinearLayout
             android:id="@+id/search_bar_container"
@@ -231,6 +250,20 @@
                 android:text="筛选：全部"
                 android:textColor="@color/archive_text_secondary"
                 android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btn_new_subfolder"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="0.8"
+                android:background="@drawable/bg_archive_input"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="＋子文件夹"
+                android:textColor="@color/archive_accent"
+                android:textSize="12sp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <FrameLayout
@@ -426,7 +459,24 @@
                 android:gravity="center"
                 android:text="放入文件夹"
                 android:textColor="@color/archive_text_primary"
-                android:textSize="14sp"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="22dp"
+                android:background="@color/archive_divider" />
+
+            <TextView
+                android:id="@+id/btn_action_merge"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:gravity="center"
+                android:text="合并"
+                android:textColor="@color/archive_accent"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <View
@@ -443,7 +493,7 @@
                 android:gravity="center"
                 android:text="导出"
                 android:textColor="@color/archive_accent"
-                android:textSize="14sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <View
@@ -460,7 +510,7 @@
                 android:gravity="center"
                 android:text="删除"
                 android:textColor="@color/archive_danger"
-                android:textSize="14sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </FrameLayout>

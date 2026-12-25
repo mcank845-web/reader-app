@@ -18,10 +18,11 @@ import java.util.List;
  * v5 adds bookmark end_offset.
  * v6 (1.10.0) adds personalized shelf covers, reading status/percent sorting & filtering,
  * and soft-delete markers for undoable delete operations.
+ * v7 (1.12.0) adds folder nesting (parent_id), TXT split rule, and note/bookmark anchor fields.
  */
 public final class BookDatabaseHelper extends SQLiteOpenHelper {
     private static final String DB_NAME = "reader_library.db";
-    private static final int DB_VERSION = 6;
+    private static final int DB_VERSION = 7;
 
     private static final String TABLE_BOOKS = "books";
     private static final String COL_ID = "id";
@@ -44,10 +45,14 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
     private static final String COL_READING_STATUS = "reading_status";
     private static final String COL_PROGRESS_PERCENT = "progress_percent";
     private static final String COL_DELETED_AT = "deleted_at";
+    private static final String COL_TXT_SPLIT_RULE = "txt_split_rule";
 
     private static final String TABLE_FOLDERS = "folders";
     private static final String COL_FOLDER_NAME = "name";
     private static final String COL_FOLDER_CREATED_AT = "created_at";
+    private static final String COL_FOLDER_PARENT_ID = "parent_id";
+    private static final String COL_ANCHOR_HASH = "anchor_hash";
+    private static final String COL_ANCHOR_PERCENT = "anchor_percent";
 
     private static final String TABLE_COVERS = "book_covers";
     private static final String COL_COVER_BOOK_ID = "book_id";
@@ -128,12 +133,14 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
                 + COL_PERSONAL_COVER_PATH + " TEXT, "
                 + COL_READING_STATUS + " TEXT NOT NULL DEFAULT '" + STATUS_UNREAD + "', "
                 + COL_PROGRESS_PERCENT + " REAL NOT NULL DEFAULT 0, "
-                + COL_DELETED_AT + " INTEGER NOT NULL DEFAULT 0"
+                + COL_DELETED_AT + " INTEGER NOT NULL DEFAULT 0, "
+                + COL_TXT_SPLIT_RULE + " TEXT NOT NULL DEFAULT ''"
                 + ")");
         createV2Tables(db);
         createV3Tables(db);
         createV4Tables(db);
         createV6Columns(db);
+        createV7Columns(db);
     }
 
     @Override
@@ -165,6 +172,24 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         }
         if (oldVersion < 6) {
             createV6Columns(db);
+        }
+        if (oldVersion < 7) {
+            createV7Columns(db);
+        }
+    }
+
+    /** 1.12.0 schema v7: folder nesting, per-book TXT chapter rule, robust note/bookmark anchors. */
+    private static void createV7Columns(SQLiteDatabase db) {
+        addColumnIfMissing(db, TABLE_FOLDERS, COL_FOLDER_PARENT_ID, "INTEGER");
+        addColumnIfMissing(db, TABLE_BOOKS, COL_TXT_SPLIT_RULE, "TEXT NOT NULL DEFAULT ''");
+        addColumnIfMissing(db, TABLE_NOTES, COL_ANCHOR_HASH, "TEXT NOT NULL DEFAULT ''");
+        addColumnIfMissing(db, TABLE_NOTES, COL_ANCHOR_PERCENT, "REAL NOT NULL DEFAULT -1");
+        addColumnIfMissing(db, TABLE_BOOKMARKS, COL_ANCHOR_HASH, "TEXT NOT NULL DEFAULT ''");
+        addColumnIfMissing(db, TABLE_BOOKMARKS, COL_ANCHOR_PERCENT, "REAL NOT NULL DEFAULT -1");
+        try {
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_folders_parent ON " + TABLE_FOLDERS
+                    + "(" + COL_FOLDER_PARENT_ID + ")");
+        } catch (Throwable ignored) {
         }
     }
 
@@ -299,7 +324,15 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         cv.put(COL_READING_STATUS, book.readingStatus);
         cv.put(COL_PROGRESS_PERCENT, book.progressPercent);
         cv.put(COL_DELETED_AT, 0L);
+        cv.put(COL_TXT_SPLIT_RULE, book.txtSplitRule == null ? "" : book.txtSplitRule);
         return db.insert(TABLE_BOOKS, null, cv);
+    }
+
+    public synchronized void updateBookTxtSplitRule(long bookId, String ruleSpec) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put(COL_TXT_SPLIT_RULE, ruleSpec == null ? "" : ruleSpec.trim());
+        db.update(TABLE_BOOKS, cv, COL_ID + "=?", new String[]{String.valueOf(bookId)});
     }
 
     public synchronized BookRecord findBySha256(String sha256) {
@@ -553,17 +586,31 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         deleteBook(id);
     }
 
-    /** Marks a folder as soft-deleted and releases its books to the root shelf immediately. */
+    /** Marks a folder as soft-deleted and releases its books/subfolders to its parent (root when top-level). */
     public synchronized void softDeleteFolder(long folderId) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
+            FolderRecord folder = getFolderById(folderId);
+            Long parentId = folder == null ? null : folder.parentId;
             ContentValues cv = new ContentValues();
             cv.put(COL_DELETED_AT, System.currentTimeMillis());
             db.update(TABLE_FOLDERS, cv, COL_ID + "=?", new String[]{String.valueOf(folderId)});
             ContentValues release = new ContentValues();
-            release.putNull(COL_FOLDER_ID);
+            if (parentId != null) {
+                release.put(COL_FOLDER_ID, parentId);
+            } else {
+                release.putNull(COL_FOLDER_ID);
+            }
             db.update(TABLE_BOOKS, release, COL_FOLDER_ID + "=?", new String[]{String.valueOf(folderId)});
+            ContentValues releaseChild = new ContentValues();
+            if (parentId != null) {
+                releaseChild.put(COL_FOLDER_PARENT_ID, parentId);
+            } else {
+                releaseChild.putNull(COL_FOLDER_PARENT_ID);
+            }
+            db.update(TABLE_FOLDERS, releaseChild, COL_FOLDER_PARENT_ID + "=? AND " + COL_DELETED_AT + "=0",
+                    new String[]{String.valueOf(folderId)});
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
@@ -572,6 +619,12 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
 
     /** Undoes softDeleteFolder: restores the folder and moves its captured books back into it. */
     public synchronized void restoreSoftDeletedFolder(long folderId, Collection<Long> bookIds) {
+        restoreSoftDeletedFolder(folderId, bookIds, null);
+    }
+
+    /** 1.12.0 nested-aware undo: also restores captured child folders under the restored folder. */
+    public synchronized void restoreSoftDeletedFolder(long folderId, Collection<Long> bookIds,
+                                                      Collection<Long> childFolderIds) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
@@ -588,10 +641,32 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
                     }
                 }
             }
+            if (childFolderIds != null && !childFolderIds.isEmpty()) {
+                ContentValues backChild = new ContentValues();
+                backChild.put(COL_FOLDER_PARENT_ID, folderId);
+                for (Long id : childFolderIds) {
+                    if (id != null) {
+                        db.update(TABLE_FOLDERS, backChild,
+                                COL_ID + "=? AND " + COL_DELETED_AT + "=0",
+                                new String[]{String.valueOf(id)});
+                    }
+                }
+            }
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
         }
+    }
+
+    public synchronized List<Long> listChildFolderIds(long folderId) {
+        List<Long> out = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.query(TABLE_FOLDERS, new String[]{COL_ID},
+                COL_FOLDER_PARENT_ID + "=? AND " + COL_DELETED_AT + "=0",
+                new String[]{String.valueOf(folderId)}, null, null, null)) {
+            while (c.moveToNext()) out.add(c.getLong(0));
+        }
+        return out;
     }
 
     public synchronized List<Long> listBookIdsInFolder(long folderId) {
@@ -612,11 +687,13 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         List<FolderRecord> result = new ArrayList<>();
         String sql = "SELECT f." + COL_ID + ", f." + COL_FOLDER_NAME + ", f." + COL_FOLDER_CREATED_AT
                 + ", 0, f." + COL_PERSONAL_COVER_PATH + ", f." + COL_DELETED_AT
+                + ", f." + COL_FOLDER_PARENT_ID
                 + " FROM " + TABLE_FOLDERS + " f WHERE f." + COL_DELETED_AT + ">0 ORDER BY f." + COL_ID + " ASC";
         try (Cursor c = db.rawQuery(sql, null)) {
             while (c.moveToNext()) {
                 result.add(new FolderRecord(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3),
-                        c.isNull(4) ? null : c.getString(4), c.getLong(5)));
+                        c.isNull(4) ? null : c.getString(4), c.getLong(5),
+                        c.isNull(6) ? null : c.getLong(6)));
             }
         }
         return result;
@@ -673,21 +750,56 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         String sql = "SELECT f." + COL_ID + ", f." + COL_FOLDER_NAME + ", f." + COL_FOLDER_CREATED_AT
                 + ", (SELECT COUNT(*) FROM " + TABLE_BOOKS + " b WHERE b." + COL_FOLDER_ID + " = f." + COL_ID
                 + " AND b." + COL_DELETED_AT + "=0) AS cnt, f." + COL_PERSONAL_COVER_PATH + ", f." + COL_DELETED_AT
+                + ", f." + COL_FOLDER_PARENT_ID
                 + " FROM " + TABLE_FOLDERS + " f WHERE f." + COL_DELETED_AT + "=0"
                 + " ORDER BY f." + COL_FOLDER_CREATED_AT + " DESC, f." + COL_ID + " DESC";
         try (Cursor c = db.rawQuery(sql, null)) {
             while (c.moveToNext()) {
-                result.add(new FolderRecord(
-                        c.getLong(0),
-                        c.getString(1),
-                        c.getLong(2),
-                        c.getInt(3),
-                        c.isNull(4) ? null : c.getString(4),
-                        c.getLong(5)
-                ));
+                result.add(readFolderRow(c));
             }
         }
         return result;
+    }
+
+    /** 1.12.0: direct child folders of parentId (null = top-level folders). */
+    public synchronized List<FolderRecord> listChildFolders(Long parentId) {
+        SQLiteDatabase db = getReadableDatabase();
+        List<FolderRecord> result = new ArrayList<>();
+        String sql = "SELECT f." + COL_ID + ", f." + COL_FOLDER_NAME + ", f." + COL_FOLDER_CREATED_AT
+                + ", (SELECT COUNT(*) FROM " + TABLE_BOOKS + " b WHERE b." + COL_FOLDER_ID + " = f." + COL_ID
+                + " AND b." + COL_DELETED_AT + "=0) AS cnt, f." + COL_PERSONAL_COVER_PATH + ", f." + COL_DELETED_AT
+                + ", f." + COL_FOLDER_PARENT_ID
+                + " FROM " + TABLE_FOLDERS + " f WHERE f." + COL_DELETED_AT + "=0 AND "
+                + (parentId == null ? "f." + COL_FOLDER_PARENT_ID + " IS NULL"
+                : "f." + COL_FOLDER_PARENT_ID + " = ?")
+                + " ORDER BY f." + COL_FOLDER_CREATED_AT + " DESC, f." + COL_ID + " DESC";
+        String[] args = parentId == null ? null : new String[]{String.valueOf(parentId)};
+        try (Cursor c = db.rawQuery(sql, args)) {
+            while (c.moveToNext()) {
+                result.add(readFolderRow(c));
+            }
+        }
+        return result;
+    }
+
+    /** Root-to-folder path (inclusive). Returns empty when folder does not exist. */
+    public synchronized List<FolderRecord> listFolderPath(long folderId) {
+        List<FolderRecord> path = new ArrayList<>();
+        long curId = folderId;
+        for (int guard = 0; guard < 64 && curId > 0; guard++) {
+            FolderRecord f = getFolderById(curId);
+            if (f == null) break;
+            path.add(0, f);
+            if (f.parentId == null) break;
+            curId = f.parentId;
+        }
+        return path;
+    }
+
+    private static FolderRecord readFolderRow(Cursor c) {
+        Long parentId = c.isNull(6) ? null : c.getLong(6);
+        return new FolderRecord(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3),
+                c.isNull(4) ? null : c.getString(4), c.getLong(5), parentId);
     }
 
     public synchronized FolderRecord getFolderById(long id) {
@@ -695,13 +807,30 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         String sql = "SELECT f." + COL_ID + ", f." + COL_FOLDER_NAME + ", f." + COL_FOLDER_CREATED_AT
                 + ", (SELECT COUNT(*) FROM " + TABLE_BOOKS + " b WHERE b." + COL_FOLDER_ID + " = f." + COL_ID
                 + " AND b." + COL_DELETED_AT + "=0) AS cnt, f." + COL_PERSONAL_COVER_PATH + ", f." + COL_DELETED_AT
+                + ", f." + COL_FOLDER_PARENT_ID
                 + " FROM " + TABLE_FOLDERS + " f WHERE f." + COL_ID + " = ? AND f." + COL_DELETED_AT + "=0 LIMIT 1";
         try (Cursor c = db.rawQuery(sql, new String[]{String.valueOf(id)})) {
             if (c.moveToFirst()) {
-                return new FolderRecord(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3),
-                        c.isNull(4) ? null : c.getString(4), c.getLong(5));
+                return readFolderRow(c);
             }
             return null;
+        }
+    }
+
+    public synchronized boolean existsFolderByNameExcludingIdInParent(String name, long excludeId, Long parentId) {
+        if (name == null) return false;
+        String trimmed = name.trim();
+        if (trimmed.isEmpty()) return false;
+        SQLiteDatabase db = getReadableDatabase();
+        String sql = "SELECT 1 FROM " + TABLE_FOLDERS + " WHERE TRIM(" + COL_FOLDER_NAME + ") = ? COLLATE NOCASE AND "
+                + COL_ID + " != ? AND " + COL_DELETED_AT + "=0 AND "
+                + (parentId == null ? COL_FOLDER_PARENT_ID + " IS NULL" : COL_FOLDER_PARENT_ID + " = ?")
+                + " LIMIT 1";
+        String[] args = parentId == null
+                ? new String[]{trimmed, String.valueOf(excludeId)}
+                : new String[]{trimmed, String.valueOf(excludeId), String.valueOf(parentId)};
+        try (Cursor c = db.rawQuery(sql, args)) {
+            return c.moveToFirst();
         }
     }
 
@@ -719,23 +848,45 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
     }
 
     public synchronized long createFolder(String name) {
+        return createFolder(name, null);
+    }
+
+    /** 1.12.0: create a top-level folder (parentId == null) or a nested subfolder. */
+    public synchronized long createFolder(String name, Long parentId) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues cv = new ContentValues();
         cv.put(COL_FOLDER_NAME, name.trim());
         cv.put(COL_FOLDER_CREATED_AT, System.currentTimeMillis());
+        if (parentId != null) {
+            cv.put(COL_FOLDER_PARENT_ID, parentId);
+        } else {
+            cv.putNull(COL_FOLDER_PARENT_ID);
+        }
         return db.insert(TABLE_FOLDERS, null, cv);
+    }
+
+    public synchronized void updateFolderParent(long folderId, Long parentId) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        if (parentId != null) {
+            cv.put(COL_FOLDER_PARENT_ID, parentId);
+        } else {
+            cv.putNull(COL_FOLDER_PARENT_ID);
+        }
+        db.update(TABLE_FOLDERS, cv, COL_ID + "=?", new String[]{String.valueOf(folderId)});
     }
 
     public synchronized FolderRecord findFolderByName(String name) {
         if (name == null || name.trim().isEmpty()) return null;
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT " + COL_ID + "," + COL_FOLDER_NAME + "," + COL_FOLDER_CREATED_AT
+                "SELECT " + COL_ID + "," + COL_FOLDER_NAME + "," + COL_FOLDER_CREATED_AT + "," + COL_FOLDER_PARENT_ID
                         + " FROM " + TABLE_FOLDERS + " WHERE TRIM(" + COL_FOLDER_NAME + ") = ? COLLATE NOCASE AND "
                         + COL_DELETED_AT + "=0 LIMIT 1",
                 new String[]{name.trim()})) {
             if (c.moveToFirst()) {
-                return new FolderRecord(c.getLong(0), c.getString(1), c.getLong(2), 0);
+                return new FolderRecord(c.getLong(0), c.getString(1), c.getLong(2), 0,
+                        null, 0L, c.isNull(3) ? null : c.getLong(3));
             }
             return null;
         }
@@ -759,6 +910,13 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
 
     public synchronized long insertNote(long bookId, int chapterIndex, String chapterTitle,
                                         int startOffset, int endOffset, String quoteText, String noteText) {
+        return insertNote(bookId, chapterIndex, chapterTitle, startOffset, endOffset, quoteText, noteText, "", -1f);
+    }
+
+    /** 1.12.0 anchor-aware note insert. */
+    public synchronized long insertNote(long bookId, int chapterIndex, String chapterTitle,
+                                        int startOffset, int endOffset, String quoteText, String noteText,
+                                        String anchorHash, float anchorPercent) {
         long now = System.currentTimeMillis();
         SQLiteDatabase db = getWritableDatabase();
         ContentValues cv = new ContentValues();
@@ -771,6 +929,8 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         cv.put("note_text", noteText == null ? "" : noteText);
         cv.put("created_at", now);
         cv.put("updated_at", now);
+        cv.put(COL_ANCHOR_HASH, anchorHash == null ? "" : anchorHash);
+        cv.put(COL_ANCHOR_PERCENT, Float.isNaN(anchorPercent) ? -1f : Math.max(-1f, Math.min(1f, anchorPercent)));
         return db.insert(TABLE_NOTES, null, cv);
     }
 
@@ -779,6 +939,19 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         ContentValues cv = new ContentValues();
         cv.put("note_text", noteText == null ? "" : noteText);
         cv.put("updated_at", System.currentTimeMillis());
+        db.update(TABLE_NOTES, cv, COL_ID + "=?", new String[]{String.valueOf(noteId)});
+    }
+
+    public synchronized void updateNoteAnchor(long noteId, int chapterIndex, String chapterTitle,
+                                               int startOffset, int endOffset, String anchorHash, float anchorPercent) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("chapter_index", Math.max(0, chapterIndex));
+        cv.put("chapter_title", chapterTitle == null ? "" : chapterTitle);
+        cv.put("start_offset", Math.max(0, startOffset));
+        cv.put("end_offset", Math.max(startOffset, endOffset));
+        cv.put(COL_ANCHOR_HASH, anchorHash == null ? "" : anchorHash);
+        cv.put(COL_ANCHOR_PERCENT, Float.isNaN(anchorPercent) ? -1f : Math.max(-1f, Math.min(1f, anchorPercent)));
         db.update(TABLE_NOTES, cv, COL_ID + "=?", new String[]{String.valueOf(noteId)});
     }
 
@@ -791,12 +964,12 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         List<BookNoteRecord> out = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT id, book_id, chapter_index, chapter_title, start_offset, end_offset, quote_text, note_text, created_at, updated_at "
-                        + "FROM " + TABLE_NOTES + " WHERE book_id=? ORDER BY chapter_index ASC, start_offset ASC, id DESC",
+                "SELECT id, book_id, chapter_index, chapter_title, start_offset, end_offset, quote_text, note_text, created_at, updated_at, "
+                        + COL_ANCHOR_HASH + ", " + COL_ANCHOR_PERCENT
+                        + " FROM " + TABLE_NOTES + " WHERE book_id=? ORDER BY chapter_index ASC, start_offset ASC, id DESC",
                 new String[]{String.valueOf(bookId)})) {
             while (c.moveToNext()) {
-                out.add(new BookNoteRecord(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3),
-                        c.getInt(4), c.getInt(5), c.getString(6), c.getString(7), c.getLong(8), c.getLong(9)));
+                out.add(readNoteRow(c));
             }
         }
         return out;
@@ -806,15 +979,21 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         List<BookNoteRecord> out = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT id, book_id, chapter_index, chapter_title, start_offset, end_offset, quote_text, note_text, created_at, updated_at "
-                        + "FROM " + TABLE_NOTES + " WHERE book_id=? AND chapter_index=? ORDER BY start_offset ASC",
+                "SELECT id, book_id, chapter_index, chapter_title, start_offset, end_offset, quote_text, note_text, created_at, updated_at, "
+                        + COL_ANCHOR_HASH + ", " + COL_ANCHOR_PERCENT
+                        + " FROM " + TABLE_NOTES + " WHERE book_id=? AND chapter_index=? ORDER BY start_offset ASC",
                 new String[]{String.valueOf(bookId), String.valueOf(chapterIndex)})) {
             while (c.moveToNext()) {
-                out.add(new BookNoteRecord(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3),
-                        c.getInt(4), c.getInt(5), c.getString(6), c.getString(7), c.getLong(8), c.getLong(9)));
+                out.add(readNoteRow(c));
             }
         }
         return out;
+    }
+
+    private static BookNoteRecord readNoteRow(Cursor c) {
+        return new BookNoteRecord(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3),
+                c.getInt(4), c.getInt(5), c.getString(6), c.getString(7), c.getLong(8), c.getLong(9),
+                c.isNull(10) ? "" : c.getString(10), c.getFloat(11));
     }
 
     public synchronized long insertBookmark(long bookId, int chapterIndex, String chapterTitle,
@@ -825,6 +1004,13 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
 
     public synchronized long insertBookmark(long bookId, int chapterIndex, String chapterTitle,
                                             int offset, int endOffset, String snippet) {
+        return insertBookmark(bookId, chapterIndex, chapterTitle, offset, endOffset, snippet, "", -1f);
+    }
+
+    /** 1.12.0 anchor-aware bookmark insert. */
+    public synchronized long insertBookmark(long bookId, int chapterIndex, String chapterTitle,
+                                            int offset, int endOffset, String snippet,
+                                            String anchorHash, float anchorPercent) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues cv = new ContentValues();
         cv.put("book_id", bookId);
@@ -834,7 +1020,24 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         cv.put("end_offset", Math.max(offset, endOffset));
         cv.put("snippet", snippet == null ? "" : snippet);
         cv.put("created_at", System.currentTimeMillis());
+        cv.put(COL_ANCHOR_HASH, anchorHash == null ? "" : anchorHash);
+        cv.put(COL_ANCHOR_PERCENT, Float.isNaN(anchorPercent) ? -1f : Math.max(-1f, Math.min(1f, anchorPercent)));
         return db.insert(TABLE_BOOKMARKS, null, cv);
+    }
+
+    public synchronized void updateBookmarkAnchor(long bookmarkId, int chapterIndex, String chapterTitle,
+                                                  int offset, int endOffset, String snippet,
+                                                  String anchorHash, float anchorPercent) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("chapter_index", Math.max(0, chapterIndex));
+        cv.put("chapter_title", chapterTitle == null ? "" : chapterTitle);
+        cv.put("offset", Math.max(0, offset));
+        cv.put("end_offset", Math.max(offset, endOffset));
+        cv.put("snippet", snippet == null ? "" : snippet);
+        cv.put(COL_ANCHOR_HASH, anchorHash == null ? "" : anchorHash);
+        cv.put(COL_ANCHOR_PERCENT, Float.isNaN(anchorPercent) ? -1f : Math.max(-1f, Math.min(1f, anchorPercent)));
+        db.update(TABLE_BOOKMARKS, cv, COL_ID + "=?", new String[]{String.valueOf(bookmarkId)});
     }
 
     public synchronized void deleteBookmark(long bookmarkId) {
@@ -850,8 +1053,9 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         int safeEnd = Math.max(startOffset + 1, endOffset);
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT id, book_id, chapter_index, chapter_title, offset, end_offset, snippet, created_at "
-                        + "FROM " + TABLE_BOOKMARKS + " WHERE book_id=? AND chapter_index=? "
+                "SELECT id, book_id, chapter_index, chapter_title, offset, end_offset, snippet, created_at, "
+                        + COL_ANCHOR_HASH + ", " + COL_ANCHOR_PERCENT
+                        + " FROM " + TABLE_BOOKMARKS + " WHERE book_id=? AND chapter_index=? "
                         + "AND ((end_offset > ? AND offset < ?) OR (offset >= ? AND offset < ?)) LIMIT 1",
                 new String[]{String.valueOf(bookId), String.valueOf(chapterIndex),
                         String.valueOf(startOffset), String.valueOf(safeEnd),
@@ -867,8 +1071,9 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         List<BookBookmarkRecord> out = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT id, book_id, chapter_index, chapter_title, offset, end_offset, snippet, created_at "
-                        + "FROM " + TABLE_BOOKMARKS + " WHERE book_id=? ORDER BY chapter_index ASC, offset ASC",
+                "SELECT id, book_id, chapter_index, chapter_title, offset, end_offset, snippet, created_at, "
+                        + COL_ANCHOR_HASH + ", " + COL_ANCHOR_PERCENT
+                        + " FROM " + TABLE_BOOKMARKS + " WHERE book_id=? ORDER BY chapter_index ASC, offset ASC",
                 new String[]{String.valueOf(bookId)})) {
             while (c.moveToNext()) {
                 out.add(readBookmarkRow(c));
@@ -881,8 +1086,9 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         List<BookBookmarkRecord> out = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT id, book_id, chapter_index, chapter_title, offset, end_offset, snippet, created_at "
-                        + "FROM " + TABLE_BOOKMARKS + " WHERE book_id=? AND chapter_index=? ORDER BY offset ASC",
+                "SELECT id, book_id, chapter_index, chapter_title, offset, end_offset, snippet, created_at, "
+                        + COL_ANCHOR_HASH + ", " + COL_ANCHOR_PERCENT
+                        + " FROM " + TABLE_BOOKMARKS + " WHERE book_id=? AND chapter_index=? ORDER BY offset ASC",
                 new String[]{String.valueOf(bookId), String.valueOf(chapterIndex)})) {
             while (c.moveToNext()) {
                 out.add(readBookmarkRow(c));
@@ -898,8 +1104,10 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         if (endOff <= off && snippet != null) {
             endOff = off + snippet.length();
         }
+        String hash = c.getColumnCount() > 8 && !c.isNull(8) ? c.getString(8) : "";
+        float pct = c.getColumnCount() > 9 ? c.getFloat(9) : -1f;
         return new BookBookmarkRecord(c.getLong(0), c.getLong(1), c.getInt(2), c.getString(3),
-                off, endOff, snippet, c.getLong(7));
+                off, endOff, snippet, c.getLong(7), hash, pct);
     }
 
     public synchronized void renameFolder(long id, String newName) {
@@ -909,14 +1117,27 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         db.update(TABLE_FOLDERS, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
     }
 
-    /** Deletes folder and releases all its books back to the root bookshelf (never deletes books). */
+    /** Deletes folder and moves its books/subfolders to parent (root when top-level). */
     public synchronized void deleteFolder(long id) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
+            FolderRecord folder = getFolderById(id);
+            Long parentId = folder == null ? null : folder.parentId;
             ContentValues cv = new ContentValues();
-            cv.putNull(COL_FOLDER_ID);
+            if (parentId != null) {
+                cv.put(COL_FOLDER_ID, parentId);
+            } else {
+                cv.putNull(COL_FOLDER_ID);
+            }
             db.update(TABLE_BOOKS, cv, COL_FOLDER_ID + "=?", new String[]{String.valueOf(id)});
+            ContentValues child = new ContentValues();
+            if (parentId != null) {
+                child.put(COL_FOLDER_PARENT_ID, parentId);
+            } else {
+                child.putNull(COL_FOLDER_PARENT_ID);
+            }
+            db.update(TABLE_FOLDERS, child, COL_FOLDER_PARENT_ID + "=?", new String[]{String.valueOf(id)});
             db.delete(TABLE_FOLDERS, COL_ID + "=?", new String[]{String.valueOf(id)});
             db.setTransactionSuccessful();
         } finally {
@@ -1026,6 +1247,7 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         int statusIdx = c.getColumnIndex(COL_READING_STATUS);
         int percentIdx = c.getColumnIndex(COL_PROGRESS_PERCENT);
         int deletedIdx = c.getColumnIndex(COL_DELETED_AT);
+        int txtRuleIdx = c.getColumnIndex(COL_TXT_SPLIT_RULE);
         return new BookRecord(
                 c.getLong(c.getColumnIndexOrThrow(COL_ID)),
                 c.getString(c.getColumnIndexOrThrow(COL_TITLE)),
@@ -1049,7 +1271,8 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
                 (personalIdx < 0 || c.isNull(personalIdx)) ? null : c.getString(personalIdx),
                 statusIdx < 0 ? STATUS_UNREAD : c.getString(statusIdx),
                 percentIdx < 0 ? 0f : c.getFloat(percentIdx),
-                deletedIdx < 0 ? 0L : c.getLong(deletedIdx)
+                deletedIdx < 0 ? 0L : c.getLong(deletedIdx),
+                (txtRuleIdx < 0 || c.isNull(txtRuleIdx)) ? "" : c.getString(txtRuleIdx)
         );
     }
 }

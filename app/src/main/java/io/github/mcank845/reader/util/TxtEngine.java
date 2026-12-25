@@ -63,24 +63,36 @@ public final class TxtEngine {
     private TxtEngine() {
     }
 
+    /** Default rule index (kept for all existing callers and unit tests). */
     public static Index indexFile(File file) throws IOException {
+        return indexFile(file, TxtChapterRules.SPEC_DEFAULT);
+    }
+
+    /** 1.12.0: index using a stored TXT chapter-rule spec (preset or custom regex). */
+    public static Index indexFile(File file, String ruleSpec) throws IOException {
         CharsetInfo info = detectCharset(file);
+        TxtChapterRules.Rule rule = TxtChapterRules.resolve(ruleSpec);
+        Pattern pattern = Pattern.compile(rule.regex);
+        boolean custom = "custom".equals(rule.id);
+        int maxHeadingLen = TxtChapterRules.maxHeadingLength(ruleSpec);
+        int captureLimit = maxHeadingLen + 16;
         List<Chapter> headings = new ArrayList<>();
         long pos = 0;
 
         try (BufferedReader reader = openReader(file, info.charset, info.skipBytes)) {
             char[] chunk = new char[64 * 1024];
-            char[] lineBuf = new char[256];
+            char[] lineBuf = new char[Math.max(256, captureLimit + 8)];
             int lineLen = 0;
+            boolean lineOverflow = false;
             long lineStart = 0;
             int read;
             while ((read = reader.read(chunk)) != -1) {
                 for (int i = 0; i < read; i++) {
                     char ch = chunk[i];
                     if (ch == '\n') {
-                        if (lineLen > 0) {
+                        if (lineLen > 0 && !lineOverflow) {
                             String trimmed = trimSlice(lineBuf, lineLen);
-                            if (mightBeChapterHeading(trimmed) && isChapterHeading(trimmed)) {
+                            if (isHeading(trimmed, rule, pattern, maxHeadingLen, custom)) {
                                 if (!headings.isEmpty()) {
                                     Chapter prev = headings.get(headings.size() - 1);
                                     headings.set(headings.size() - 1, new Chapter(prev.title, prev.startChar, lineStart));
@@ -93,23 +105,28 @@ public final class TxtEngine {
                         pos++;
                         lineStart = pos;
                         lineLen = 0;
+                        lineOverflow = false;
                     } else {
-                        if (ch != '\r' && lineLen < MAX_HEADING_LEN + 16) {
-                            if (lineLen >= lineBuf.length) {
-                                char[] grown = new char[lineBuf.length * 2];
-                                System.arraycopy(lineBuf, 0, grown, 0, lineBuf.length);
-                                lineBuf = grown;
+                        if (ch != '\r') {
+                            if (lineLen < captureLimit) {
+                                if (lineLen >= lineBuf.length) {
+                                    char[] grown = new char[lineBuf.length * 2];
+                                    System.arraycopy(lineBuf, 0, grown, 0, lineBuf.length);
+                                    lineBuf = grown;
+                                }
+                                lineBuf[lineLen++] = ch;
+                            } else {
+                                lineOverflow = true;
                             }
-                            lineBuf[lineLen++] = ch;
                         }
                         pos++;
                     }
                 }
             }
             // Handle final line without trailing newline
-            if (lineLen > 0) {
+            if (lineLen > 0 && !lineOverflow) {
                 String trimmed = trimSlice(lineBuf, lineLen);
-                if (mightBeChapterHeading(trimmed) && isChapterHeading(trimmed)) {
+                if (isHeading(trimmed, rule, pattern, maxHeadingLen, custom)) {
                     if (!headings.isEmpty()) {
                         Chapter prev = headings.get(headings.size() - 1);
                         headings.set(headings.size() - 1, new Chapter(prev.title, prev.startChar, lineStart));
@@ -144,6 +161,64 @@ public final class TxtEngine {
             }
         }
         return new Index(file, info.charset, info.skipBytes, chunks, pos);
+    }
+
+    /** 1.12.0 preview: counts matched chapter heading lines without building the full index. */
+    public static int previewMatchCount(File file, String ruleSpec) throws IOException {
+        CharsetInfo info = detectCharset(file);
+        TxtChapterRules.Rule rule = TxtChapterRules.resolve(ruleSpec);
+        Pattern pattern = Pattern.compile(rule.regex);
+        boolean custom = "custom".equals(rule.id);
+        int maxHeadingLen = TxtChapterRules.maxHeadingLength(ruleSpec);
+        int captureLimit = maxHeadingLen + 16;
+        int count = 0;
+        try (BufferedReader reader = openReader(file, info.charset, info.skipBytes)) {
+            char[] chunk = new char[64 * 1024];
+            char[] lineBuf = new char[Math.max(256, captureLimit + 8)];
+            int lineLen = 0;
+            boolean lineOverflow = false;
+            int read;
+            while ((read = reader.read(chunk)) != -1) {
+                for (int i = 0; i < read; i++) {
+                    char ch = chunk[i];
+                    if (ch == '\n') {
+                        if (lineLen > 0 && !lineOverflow) {
+                            String trimmed = trimSlice(lineBuf, lineLen);
+                            if (isHeading(trimmed, rule, pattern, maxHeadingLen, custom)) count++;
+                        }
+                        lineLen = 0;
+                        lineOverflow = false;
+                    } else if (ch != '\r') {
+                        if (lineLen < captureLimit) {
+                            if (lineLen >= lineBuf.length) {
+                                char[] grown = new char[lineBuf.length * 2];
+                                System.arraycopy(lineBuf, 0, grown, 0, lineBuf.length);
+                                lineBuf = grown;
+                            }
+                            lineBuf[lineLen++] = ch;
+                        } else {
+                            lineOverflow = true;
+                        }
+                    }
+                }
+            }
+            if (lineLen > 0 && !lineOverflow) {
+                String trimmed = trimSlice(lineBuf, lineLen);
+                if (isHeading(trimmed, rule, pattern, maxHeadingLen, custom)) count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean isHeading(String trimmed, TxtChapterRules.Rule rule, Pattern pattern,
+                                     int maxHeadingLen, boolean custom) {
+        if (trimmed.isEmpty() || trimmed.length() > maxHeadingLen) {
+            return false;
+        }
+        if (!custom && !mightBeChapterHeading(trimmed)) {
+            return false;
+        }
+        return custom ? pattern.matcher(trimmed).find() : pattern.matcher(trimmed).matches();
     }
 
     public static String readChapter(Index index, int chapterIndex) throws IOException {

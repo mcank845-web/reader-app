@@ -88,10 +88,33 @@ public final class BookImporter {
                 return ImportResult.fail("无法读取所选文件");
             }
             return importStream(context, in, format, displayName, uri.toString());
+        } catch (SecurityException se) {
+            return ImportResult.fail("没有读取该文件的权限，请重新选择文件");
+        } catch (java.io.FileNotFoundException fe) {
+            return ImportResult.fail("文件不存在或已被移除");
         } catch (Throwable t) {
             Log.w(TAG, "copy failed: " + t.getClass().getSimpleName());
             return ImportResult.fail("复制文件失败");
         }
+    }
+
+    /** Returns null when the URI can be opened by this process (content:// or file://). */
+    public static String checkReadableUri(Context context, Uri uri) {
+        if (uri == null) return "无效的文件链接";
+        String scheme = uri.getScheme();
+        if (scheme == null) return "无效的文件链接";
+        String lower = scheme.toLowerCase(Locale.ROOT);
+        if (!"content".equals(lower) && !"file".equals(lower)) {
+            return "仅支持 content:// 或 file:// 文件链接";
+        }
+        if ("file".equals(lower)) {
+            String path = uri.getPath();
+            if (path == null || path.isEmpty()) return "文件路径无效";
+            File f = new File(path);
+            if (!f.exists() || !f.isFile()) return "文件不存在或已被移除";
+            if (!f.canRead()) return "没有读取该文件的权限";
+        }
+        return null;
     }
 
     /**
@@ -106,6 +129,9 @@ public final class BookImporter {
         String format = detectFormat(name, null);
         if (format.isEmpty()) {
             return ImportResult.fail("仅支持 TXT / EPUB / PDF 文件");
+        }
+        if (!sourceFile.canRead()) {
+            return ImportResult.fail("没有读取该文件的权限");
         }
         try (InputStream in = new FileInputStream(sourceFile)) {
             return importStream(context, in, format, name, sourceFile.toURI().toString());

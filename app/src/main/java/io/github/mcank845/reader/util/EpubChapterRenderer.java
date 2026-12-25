@@ -8,12 +8,15 @@ import android.graphics.drawable.Drawable;
 import android.text.Html;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.style.URLSpan;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -38,13 +41,37 @@ public final class EpubChapterRenderer {
             Pattern.CASE_INSENSITIVE
     );
 
+    public static final class LinkSpan {
+        public final int start;
+        public final int end;
+        public final String href;
+        public final int chapterIndex; // -1 when unresolved / external
+        public final String anchor;    // decoded fragment without '#', "" when none
+        public final boolean external;
+
+        public LinkSpan(int start, int end, String href, int chapterIndex, String anchor, boolean external) {
+            this.start = start;
+            this.end = end;
+            this.href = href == null ? "" : href;
+            this.chapterIndex = chapterIndex;
+            this.anchor = anchor == null ? "" : anchor;
+            this.external = external;
+        }
+    }
+
     public static final class RenderedChapter {
         public final Spanned text;
         public final Map<String, Integer> anchorOffsets;
+        public final List<LinkSpan> links;
 
         public RenderedChapter(Spanned text, Map<String, Integer> anchorOffsets) {
+            this(text, anchorOffsets, Collections.emptyList());
+        }
+
+        public RenderedChapter(Spanned text, Map<String, Integer> anchorOffsets, List<LinkSpan> links) {
             this.text = text;
             this.anchorOffsets = anchorOffsets;
+            this.links = links == null ? Collections.emptyList() : links;
         }
 
         public int findAnchorOffset(String anchor) {
@@ -53,6 +80,16 @@ public final class EpubChapterRenderer {
             }
             Integer off = anchorOffsets.get(anchor);
             return off == null ? 0 : Math.max(0, Math.min(off, text.length()));
+        }
+
+        /** Returns the link span covering the chapter-absolute character offset, or null. */
+        public LinkSpan findLinkAt(int absoluteOffset) {
+            for (LinkSpan link : links) {
+                if (absoluteOffset >= link.start && absoluteOffset < link.end) {
+                    return link;
+                }
+            }
+            return null;
         }
     }
 
@@ -121,7 +158,60 @@ public final class EpubChapterRenderer {
             }
         }
 
-        return new RenderedChapter(ssb, anchorOffsets);
+        // Collect internal/external link spans after sentinel removal (ranges are already shifted).
+        List<LinkSpan> links = new ArrayList<>();
+        URLSpan[] urlSpans = ssb.getSpans(0, ssb.length(), URLSpan.class);
+        Map<String, Integer> hrefToChapter = null;
+        for (URLSpan us : urlSpans) {
+            if (us == null) continue;
+            int ls = Math.max(0, ssb.getSpanStart(us));
+            int le = Math.min(ssb.length(), ssb.getSpanEnd(us));
+            if (le <= ls) continue;
+            String rawHref = us.getURL();
+            if (rawHref == null || rawHref.trim().isEmpty()) continue;
+            rawHref = rawHref.trim();
+            String lower = rawHref.toLowerCase(Locale.ROOT);
+            boolean external = lower.startsWith("http://") || lower.startsWith("https://")
+                    || lower.startsWith("mailto:") || lower.startsWith("tel:") || lower.startsWith("javascript:");
+            if (external) {
+                links.add(new LinkSpan(ls, le, rawHref, -1, "", true));
+                continue;
+            }
+            String pathPart = rawHref;
+            String fragment = "";
+            int hashIdx = rawHref.indexOf('#');
+            if (hashIdx >= 0) {
+                fragment = rawHref.substring(hashIdx + 1);
+                pathPart = rawHref.substring(0, hashIdx);
+            }
+            int qIdx = pathPart.indexOf('?');
+            if (qIdx >= 0) pathPart = pathPart.substring(0, qIdx);
+            try {
+                if (fragment.indexOf('%') >= 0) {
+                    fragment = URLDecoder.decode(fragment.replace("+", "%2B"), StandardCharsets.UTF_8.name());
+                }
+            } catch (Throwable ignored) {
+            }
+            int targetChapter = chapterIndex;
+            if (!pathPart.isEmpty()) {
+                if (hrefToChapter == null) {
+                    hrefToChapter = new HashMap<>();
+                    for (int i = 0; i < book.getChapterCount(); i++) {
+                        String href = book.getChapter(i).getHref();
+                        if (href != null) {
+                            String norm = resolveHref("", href);
+                            hrefToChapter.putIfAbsent(norm, i);
+                        }
+                    }
+                }
+                String resolved = resolveHref(chapterDir, pathPart);
+                Integer target = hrefToChapter.get(resolved);
+                targetChapter = target == null ? -1 : target;
+            }
+            links.add(new LinkSpan(ls, le, rawHref, targetChapter, fragment, false));
+        }
+
+        return new RenderedChapter(ssb, anchorOffsets, links);
     }
 
     private static Drawable loadScaledDrawable(

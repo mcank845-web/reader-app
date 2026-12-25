@@ -2,11 +2,14 @@ package io.github.mcank845.reader.ui;
 
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.ColorMatrixColorFilter;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
@@ -40,6 +43,7 @@ import io.github.mcank845.reader.data.ReadingPositionStore;
 import io.github.mcank845.reader.data.ReadingStatsTracker;
 import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
+import io.github.mcank845.reader.util.PdfPageTransform;
 import io.github.mcank845.reader.util.ReaderEdgeBrightnessGesture;
 import io.github.mcank845.reader.util.ReaderUndoBar;
 import io.github.mcank845.reader.util.ReadingHistoryStack;
@@ -78,6 +82,20 @@ public class PdfReadActivity extends AppCompatActivity {
     private boolean overlaysVisible = false;
     private int lastRenderedPage = -1;
 
+    // 1.12.0 dark soft-invert + pinch zoom / pan / high-res re-render
+    private ScaleGestureDetector scaleDetector;
+    private float currentZoom = 1f;
+    private float scaleStartZoom = 1f;
+    private boolean scaling = false;
+    private boolean pointerZoomMode = false;
+    private float lastPanX, lastPanY;
+    private float downX, downY;
+    private boolean panMoved = false;
+    private int touchSlop = 8;
+    private int renderRequestId = 0;
+    private static final int PDF_DARK_BG = 0xFF26231F;
+    private static final int PDF_LIGHT_BG = 0xFFF2EDE3;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -111,6 +129,36 @@ public class PdfReadActivity extends AppCompatActivity {
 
         toolbar.setTitle(bookRecord.title);
         toolbar.setNavigationOnClickListener(v -> finish());
+        applyPdfTheme();
+        touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+        scaleDetector = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScaleBegin(ScaleGestureDetector detector) {
+                scaling = true;
+                panMoved = true;
+                scaleStartZoom = currentZoom;
+                if (undoBar != null) undoBar.hide();
+                return true;
+            }
+
+            @Override
+            public boolean onScale(ScaleGestureDetector detector) {
+                float target = PdfPageTransform.clampZoom(scaleStartZoom * detector.getScaleFactor());
+                applyZoomVisual(target);
+                return true;
+            }
+
+            @Override
+            public void onScaleEnd(ScaleGestureDetector detector) {
+                scaling = false;
+                if (PdfPageTransform.shouldResetZoom(currentZoom)) {
+                    resetZoomVisual();
+                    rerenderAtCurrentZoom();
+                } else {
+                    rerenderAtCurrentZoom();
+                }
+            }
+        });
 
         undoBar = new ReaderUndoBar(this);
         edgeBrightnessGesture = new ReaderEdgeBrightnessGesture(this, new ReaderEdgeBrightnessGesture.Host() {
@@ -163,8 +211,10 @@ public class PdfReadActivity extends AppCompatActivity {
     @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        applyPdfTheme();
         pdfCanvas.post(() -> {
             if (pdfBook != null && pageCount > 0) {
+                resetZoomVisual();
                 renderPage(currentPage);
             }
         });
@@ -174,7 +224,30 @@ public class PdfReadActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         applyKeepScreenOn();
+        applyPdfTheme();
         ReadingStatsTracker.getInstance().onReaderResumed(this, bookRecord != null ? bookRecord.id : -1L);
+    }
+
+    private boolean isPdfDarkTheme() {
+        return SystemBarsHelper.isNightTheme(this)
+                || AppPrefs.READER_NIGHT.equals(AppPrefs.getReaderTheme(this));
+    }
+
+    /** 1.12.0 dark theme: warm soft-inverted page (no pure black/white harshness). */
+    private void applyPdfTheme() {
+        boolean dark = isPdfDarkTheme();
+        int bg = dark ? PDF_DARK_BG : PDF_LIGHT_BG;
+        View root = findViewById(R.id.pdf_root);
+        if (root != null) root.setBackgroundColor(bg);
+        if (pdfCanvas != null) pdfCanvas.setBackgroundColor(bg);
+        if (ivPage != null) {
+            ivPage.setBackgroundColor(dark ? PDF_DARK_BG : 0xFFFFFFFF);
+            if (dark) {
+                ivPage.setColorFilter(new ColorMatrixColorFilter(PdfPageTransform.warmInvertMatrix()));
+            } else {
+                ivPage.clearColorFilter();
+            }
+        }
     }
 
     @Override
@@ -196,10 +269,118 @@ public class PdfReadActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (edgeBrightnessGesture != null && edgeBrightnessGesture.onTouchEvent(ev)) {
+        if (scaleDetector == null || ev == null) {
+            return super.dispatchTouchEvent(ev);
+        }
+        final int action = ev.getActionMasked();
+        // Let the scale detector observe the full gesture from its ACTION_DOWN.
+        scaleDetector.onTouchEvent(ev);
+
+        if (action == MotionEvent.ACTION_POINTER_DOWN && ev.getPointerCount() >= 2) {
+            cancelActiveTouchTracking(ev);
+            pointerZoomMode = true;
+            return true;
+        }
+        if (ev.getPointerCount() >= 2 || scaleDetector.isInProgress() || scaling) {
+            pointerZoomMode = true;
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                pointerZoomMode = false;
+            }
+            return true;
+        }
+        if (pointerZoomMode) {
+            // Remaining finger after a pinch: consume until it lifts so no stray tap fires.
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                pointerZoomMode = false;
+            }
+            return true;
+        }
+
+        boolean zoomed = currentZoom > PdfPageTransform.RESET_ZOOM_THRESHOLD;
+        if (zoomed && !overlaysVisible) {
+            // Single-finger pan while zoomed in; tap toggles overlays.
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
+                    lastPanX = ev.getRawX();
+                    lastPanY = ev.getRawY();
+                    downX = lastPanX;
+                    downY = lastPanY;
+                    panMoved = false;
+                    if (undoBar != null) undoBar.hide();
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = ev.getRawX() - lastPanX;
+                    float dy = ev.getRawY() - lastPanY;
+                    lastPanX = ev.getRawX();
+                    lastPanY = ev.getRawY();
+                    if (Math.abs(ev.getRawX() - downX) > touchSlop
+                            || Math.abs(ev.getRawY() - downY) > touchSlop) {
+                        panMoved = true;
+                    }
+                    if (panMoved) {
+                        clampAndSetTranslation(ivPage.getTranslationX() + dx,
+                                ivPage.getTranslationY() + dy);
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                    if (!panMoved) toggleOverlays();
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        if (edgeBrightnessGesture != null && ev.getPointerCount() == 1 && !zoomed
+                && edgeBrightnessGesture.onTouchEvent(ev)) {
             return true;
         }
         return super.dispatchTouchEvent(ev);
+    }
+
+    private void cancelActiveTouchTracking(MotionEvent source) {
+        try {
+            MotionEvent cancel = MotionEvent.obtain(source);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            if (edgeBrightnessGesture != null) {
+                edgeBrightnessGesture.onTouchEvent(cancel);
+            }
+            cancel.recycle();
+            MotionEvent childCancel = MotionEvent.obtain(source);
+            childCancel.setAction(MotionEvent.ACTION_CANCEL);
+            super.dispatchTouchEvent(childCancel);
+            childCancel.recycle();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void applyZoomVisual(float zoom) {
+        currentZoom = PdfPageTransform.clampZoom(zoom);
+        if (ivPage == null) return;
+        ivPage.setScaleX(currentZoom);
+        ivPage.setScaleY(currentZoom);
+        clampAndSetTranslation(ivPage.getTranslationX(), ivPage.getTranslationY());
+    }
+
+    private void resetZoomVisual() {
+        currentZoom = 1f;
+        if (ivPage == null) return;
+        ivPage.setScaleX(1f);
+        ivPage.setScaleY(1f);
+        ivPage.setTranslationX(0f);
+        ivPage.setTranslationY(0f);
+    }
+
+    private void clampAndSetTranslation(float tx, float ty) {
+        if (ivPage == null || pdfCanvas == null) return;
+        float scaledW = ivPage.getWidth() * currentZoom;
+        float scaledH = ivPage.getHeight() * currentZoom;
+        float maxTx = Math.max(0f, (scaledW - pdfCanvas.getWidth()) / 2f);
+        float maxTy = Math.max(0f, (scaledH - pdfCanvas.getHeight()) / 2f);
+        ivPage.setTranslationX(Math.max(-maxTx, Math.min(maxTx, tx)));
+        ivPage.setTranslationY(Math.max(-maxTy, Math.min(maxTy, ty)));
     }
 
     private void applyKeepScreenOn() {
@@ -291,11 +472,13 @@ public class PdfReadActivity extends AppCompatActivity {
 
     private void renderPage(int pageIndex, boolean countPageTurn, ReadingHistoryStack.Position undoTo) {
         if (pdfBook == null || pageCount == 0) return;
+        resetZoomVisual();
         int w = Math.max(240, pdfCanvas.getWidth() - 16);
         int h = Math.max(320, pdfCanvas.getHeight() - 16);
-        // Clamp render target size to prevent OOM on ultra-high-res tablets
-        int targetW = Math.min(w, 2048);
-        int targetH = Math.min(h, 2800);
+        int[] target = PdfPageTransform.computeRenderTarget(w, h, 1f);
+        int targetW = target[0];
+        int targetH = target[1];
+        final int requestId = ++renderRequestId;
 
         progressBar.setVisibility(View.VISIBLE);
         final PdfBook book = pdfBook;
@@ -305,7 +488,7 @@ public class PdfReadActivity extends AppCompatActivity {
                 PageSize size = book.getPageSize(safeIdx);
                 Bitmap bmp = book.renderPage(safeIdx, targetW, targetH);
                 runOnUiThread(() -> {
-                    if (isFinishing()) {
+                    if (isFinishing() || requestId != renderRequestId) {
                         if (bmp != null && !bmp.isRecycled()) bmp.recycle();
                         return;
                     }
@@ -315,6 +498,9 @@ public class PdfReadActivity extends AppCompatActivity {
                     currentBitmap = bmp;
                     ivPage.animate().cancel();
                     ivPage.setTranslationX(0f);
+                    ivPage.setTranslationY(0f);
+                    ivPage.setScaleX(1f);
+                    ivPage.setScaleY(1f);
                     ivPage.setAlpha(1f);
                     ivPage.setImageBitmap(bmp);
                     if (old != null && old != bmp && !old.isRecycled()) {
@@ -352,15 +538,57 @@ public class PdfReadActivity extends AppCompatActivity {
                 });
             } catch (PdfKitException e) {
                 runOnUiThread(() -> {
-                    if (isFinishing()) return;
+                    if (isFinishing() || requestId != renderRequestId) return;
                     progressBar.setVisibility(View.GONE);
                     showError(BookImporter.mapPdfError(e.code));
                 });
             } catch (Throwable t) {
                 runOnUiThread(() -> {
-                    if (isFinishing()) return;
+                    if (isFinishing() || requestId != renderRequestId) return;
                     progressBar.setVisibility(View.GONE);
                     showError("渲染 PDF 页面失败");
+                });
+            }
+        });
+    }
+
+    /**
+     * 1.12.0: after pinch-zoom ends, re-render the current page at the new zoom so it stays
+     * sharp. Keeps the current zoom scale/pan and current bitmap visible until the new one arrives.
+     */
+    private void rerenderAtCurrentZoom() {
+        if (pdfBook == null || pageCount == 0 || ivPage == null || pdfCanvas == null) return;
+        int baseW = Math.max(240, pdfCanvas.getWidth() - 16);
+        int baseH = Math.max(320, pdfCanvas.getHeight() - 16);
+        int[] target = PdfPageTransform.computeRenderTarget(baseW, baseH, currentZoom);
+        final int requestId = ++renderRequestId;
+        final int safeIdx = Math.max(0, Math.min(currentPage, pageCount - 1));
+        final PdfBook book = pdfBook;
+        progressBar.setVisibility(View.VISIBLE);
+        pdfThread.execute(() -> {
+            try {
+                Bitmap bmp = book.renderPage(safeIdx, target[0], target[1]);
+                runOnUiThread(() -> {
+                    if (isFinishing() || requestId != renderRequestId) {
+                        if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+                        return;
+                    }
+                    progressBar.setVisibility(View.GONE);
+                    tvError.setVisibility(View.GONE);
+                    Bitmap old = currentBitmap;
+                    currentBitmap = bmp;
+                    ivPage.setImageBitmap(bmp);
+                    if (old != null && old != bmp && !old.isRecycled()) {
+                        old.recycle();
+                    }
+                    ivPage.setScaleX(currentZoom);
+                    ivPage.setScaleY(currentZoom);
+                    clampAndSetTranslation(ivPage.getTranslationX(), ivPage.getTranslationY());
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || requestId != renderRequestId) return;
+                    progressBar.setVisibility(View.GONE);
                 });
             }
         });

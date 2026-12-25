@@ -153,6 +153,7 @@ public final class BackupHelper {
                 fj.put("id", f.id);
                 fj.put("name", f.name);
                 fj.put("createdAt", f.createdAt);
+                fj.put("parentId", f.parentId == null ? JSONObject.NULL : f.parentId);
                 if (f.personalCoverPath != null && new File(f.personalCoverPath).isFile()) {
                     File pf = new File(f.personalCoverPath);
                     String entry = "personal_covers/folder_" + f.id + "_" + safeEntryLeaf(pf.getName());
@@ -181,6 +182,7 @@ public final class BackupHelper {
                 bj.put("lastReadAt", b.lastReadAt);
                 bj.put("addedAt", b.addedAt);
                 bj.put("folderId", b.folderId == null ? JSONObject.NULL : b.folderId);
+                bj.put("txtSplitRule", b.txtSplitRule == null ? "" : b.txtSplitRule);
 
                 if (b.filePath != null && new File(b.filePath).isFile()) {
                     File f = new File(b.filePath);
@@ -236,6 +238,8 @@ public final class BackupHelper {
                     nj.put("endOffset", n.endOffset);
                     nj.put("quoteText", n.quoteText);
                     nj.put("noteText", n.noteText);
+                    nj.put("anchorHash", n.anchorHash == null ? "" : n.anchorHash);
+                    nj.put("anchorPercent", n.anchorPercent);
                     notesArr.put(nj);
                 }
                 bj.put("notes", notesArr);
@@ -249,6 +253,8 @@ public final class BackupHelper {
                     bmj.put("offset", bm.offset);
                     bmj.put("endOffset", bm.endOffset);
                     bmj.put("snippet", bm.snippet);
+                    bmj.put("anchorHash", bm.anchorHash == null ? "" : bm.anchorHash);
+                    bmj.put("anchorPercent", bm.anchorPercent);
                     bmArr.put(bmj);
                 }
                 bj.put("bookmarks", bmArr);
@@ -534,6 +540,7 @@ public final class BackupHelper {
             int restoredFolders = 0;
             JSONArray foldersArr = root.optJSONArray("folders");
             if (foldersArr != null) {
+                List<long[]> pendingFolderParents = new ArrayList<>(); // [newId, oldParentId]
                 for (int i = 0; i < foldersArr.length(); i++) {
                     JSONObject fj = foldersArr.getJSONObject(i);
                     long oldId = fj.optLong("id", -1L);
@@ -541,6 +548,10 @@ public final class BackupHelper {
                     FolderRecord existing = overwrite ? null : db.findFolderByName(fname);
                     long newId = existing != null ? existing.id : db.createFolder(fname);
                     if (oldId >= 0L) folderIdMap.put(oldId, newId);
+                    if (existing == null && !fj.isNull("parentId")) {
+                        long oldParent = fj.optLong("parentId", -1L);
+                        if (oldParent >= 0L) pendingFolderParents.add(new long[]{newId, oldParent});
+                    }
                     String personalEntry = fj.optString("zipPersonalCoverEntry", "");
                     if (existing == null && !personalEntry.isEmpty()) {
                         File src = safeResolve(tmpDir, personalEntry);
@@ -553,6 +564,13 @@ public final class BackupHelper {
                         }
                     }
                     restoredFolders++;
+                }
+                // 1.12.0 nested folders: resolve parent links after all folder ids are mapped.
+                for (long[] pending : pendingFolderParents) {
+                    Long mappedParent = folderIdMap.get(pending[1]);
+                    if (mappedParent != null && mappedParent != pending[0]) {
+                        db.updateFolderParent(pending[0], mappedParent);
+                    }
                 }
             }
 
@@ -635,7 +653,8 @@ public final class BackupHelper {
                             personalCoverPath,
                             bj.optString("readingStatus", BookDatabaseHelper.STATUS_UNREAD),
                             (float) bj.optDouble("progressPercent", 0.0),
-                            0L
+                            0L,
+                            bj.optString("txtSplitRule", "")
                     );
                     long newBookId = db.insertBook(rec);
                     if (newBookId < 0) throw new IOException("写入恢复书籍失败");
@@ -660,7 +679,9 @@ public final class BackupHelper {
                                     nj.optInt("startOffset", 0),
                                     nj.optInt("endOffset", 0),
                                     nj.optString("quoteText", ""),
-                                    nj.optString("noteText", ""));
+                                    nj.optString("noteText", ""),
+                                    nj.optString("anchorHash", ""),
+                                    (float) nj.optDouble("anchorPercent", -1.0));
                         }
                     }
                     JSONArray bmArr = bj.optJSONArray("bookmarks");
@@ -674,7 +695,9 @@ public final class BackupHelper {
                                     bmj.optString("chapterTitle", ""),
                                     off,
                                     endOff,
-                                    snip);
+                                    snip,
+                                    bmj.optString("anchorHash", ""),
+                                    (float) bmj.optDouble("anchorPercent", -1.0));
                         }
                     }
                     restoredBooks++;

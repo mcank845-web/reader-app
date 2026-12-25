@@ -27,6 +27,7 @@ public final class BookRecord {
     public final String readingStatus;     // unread | reading | finished
     public final float progressPercent;    // 0..100
     public final long deletedAt;           // 0 = active; >0 = soft-deleted pending undo finalization
+    public final String txtSplitRule;      // "" default | "preset:<id>" | "custom:<regex>" (1.12.0)
 
     public BookRecord(
             long id,
@@ -93,6 +94,34 @@ public final class BookRecord {
             float progressPercent,
             long deletedAt
     ) {
+        this(id, title, author, format, filePath, coverPath, originalCoverPath, sourceUri, sha256,
+                fileSize, progressChapter, progressOffset, progressLabel, lastReadAt, addedAt,
+                folderId, personalCoverPath, readingStatus, progressPercent, deletedAt, "");
+    }
+
+    public BookRecord(
+            long id,
+            String title,
+            String author,
+            String format,
+            String filePath,
+            String coverPath,
+            String originalCoverPath,
+            String sourceUri,
+            String sha256,
+            long fileSize,
+            int progressChapter,
+            int progressOffset,
+            String progressLabel,
+            long lastReadAt,
+            long addedAt,
+            Long folderId,
+            String personalCoverPath,
+            String readingStatus,
+            float progressPercent,
+            long deletedAt,
+            String txtSplitRule
+    ) {
         this.id = id;
         this.title = title == null ? "" : title;
         this.author = author == null ? "" : author;
@@ -114,6 +143,7 @@ public final class BookRecord {
         this.readingStatus = normalizeStatus(readingStatus);
         this.progressPercent = Math.max(0f, Math.min(100f, progressPercent));
         this.deletedAt = Math.max(0L, deletedAt);
+        this.txtSplitRule = txtSplitRule == null ? "" : txtSplitRule.trim();
     }
 
     private static String normalizeStatus(String status) {

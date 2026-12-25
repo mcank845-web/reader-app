@@ -4,16 +4,21 @@ import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.InputType;
 import android.text.TextPaint;
 import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -38,6 +43,7 @@ import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
 import io.github.mcank845.reader.data.ReadingPositionStore;
 import io.github.mcank845.reader.data.ReadingStatsTracker;
+import io.github.mcank845.reader.util.AnchorLocator;
 import io.github.mcank845.reader.util.BookRouter;
 import io.github.mcank845.reader.util.ReaderBackgroundController;
 import io.github.mcank845.reader.util.ReaderEdgeBrightnessGesture;
@@ -48,6 +54,8 @@ import io.github.mcank845.reader.util.ReadingSpeedEstimator;
 import io.github.mcank845.reader.util.SwipeTapHelper;
 import io.github.mcank845.reader.util.SystemBarsHelper;
 import io.github.mcank845.reader.util.TextPaginator;
+import io.github.mcank845.reader.util.TxtAnchorRemapper;
+import io.github.mcank845.reader.util.TxtChapterRules;
 import io.github.mcank845.reader.util.TxtEngine;
 
 public class TxtReadActivity extends AppCompatActivity {
@@ -94,6 +102,8 @@ public class TxtReadActivity extends AppCompatActivity {
     private boolean seekScopeBook = false;
     private boolean syncingSeekBar = false;
     private boolean trackingSeekBar = false;
+    // 1.12.0 TXT re-split state
+    private boolean resplitting = false;
 
     private final ActivityResultLauncher<String[]> bgPickerLauncher =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
@@ -249,6 +259,10 @@ public class TxtReadActivity extends AppCompatActivity {
             if (overlaysVisible) toggleOverlays();
             showNotesMenu();
         });
+        findViewById(R.id.btn_txt_resplit).setOnClickListener(v -> {
+            if (overlaysVisible) toggleOverlays();
+            showResplitDialog();
+        });
         ttsController.attach();
 
         ReadingPositionStore.Position initialPos = ReadingPositionStore.resolveInitial(this, book);
@@ -379,11 +393,266 @@ public class TxtReadActivity extends AppCompatActivity {
         SystemBarsHelper.setSystemBarAppearance(this, isNightPaper, isNightPaper);
     }
 
+    private void reconcileTxtAnchors(int chapterIndex, CharSequence chapterText) {
+        if (book != null) {
+            ReaderTextSelectionHelper.reconcileChapterAnchors(db, book.id, chapterIndex, chapterText);
+        }
+    }
+
+    // --- 1.12.0 TXT chapter rule presets / custom regex / re-split preview ---
+
+    private void showResplitDialog() {
+        if (book == null || index == null || resplitting) return;
+        final float dp = getResources().getDisplayMetrics().density;
+        final List<TxtChapterRules.Rule> presets = TxtChapterRules.presets();
+        final int BASE_ID = 4001;
+        final int CUSTOM_ID = 4100;
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (18 * dp);
+        box.setPadding(pad, (int) (8 * dp), pad, (int) (4 * dp));
+
+        TextView tvCurrent = new TextView(this);
+        tvCurrent.setText("当前规则：" + TxtChapterRules.labelForSpec(book.txtSplitRule)
+                + "\n重新分章只调整章节划分，不改动原文件，并自动映射阅读进度与笔记/书签位置。");
+        tvCurrent.setTextSize(12f);
+        tvCurrent.setLineSpacing(0f, 1.2f);
+        box.addView(tvCurrent);
+
+        RadioGroup group = new RadioGroup(this);
+        for (int i = 0; i < presets.size(); i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(BASE_ID + i);
+            rb.setText(presets.get(i).label);
+            rb.setTextSize(14f);
+            group.addView(rb);
+        }
+        RadioButton customRb = new RadioButton(this);
+        customRb.setId(CUSTOM_ID);
+        customRb.setText("自定义正则表达式");
+        customRb.setTextSize(14f);
+        group.addView(customRb);
+        box.addView(group);
+
+        EditText etRegex = new EditText(this);
+        etRegex.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        etRegex.setSingleLine(true);
+        etRegex.setTypeface(Typeface.MONOSPACE);
+        etRegex.setTextSize(13f);
+        etRegex.setHint("示例：^第[0-9]+[章节].*$");
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        etLp.topMargin = (int) (4 * dp);
+        box.addView(etRegex, etLp);
+
+        TextView tvPreview = new TextView(this);
+        tvPreview.setTextSize(12f);
+        tvPreview.setPadding(0, (int) (8 * dp), 0, 0);
+        tvPreview.setText("选择分章规则后点击「预览匹配」查看将匹配到多少章。");
+        box.addView(tvPreview);
+
+        TxtChapterRules.Rule currentRule = TxtChapterRules.resolve(book.txtSplitRule);
+        if ("custom".equals(currentRule.id)) {
+            group.check(CUSTOM_ID);
+            etRegex.setEnabled(true);
+            etRegex.setText(currentRule.regex);
+        } else {
+            int checked = BASE_ID;
+            for (int i = 0; i < presets.size(); i++) {
+                if (presets.get(i).id.equals(currentRule.id)) {
+                    checked = BASE_ID + i;
+                    break;
+                }
+            }
+            group.check(checked);
+            etRegex.setEnabled(false);
+            etRegex.setText(currentRule.regex);
+        }
+        scroll.addView(box);
+
+        group.setOnCheckedChangeListener((g, checkedId) -> {
+            if (checkedId == CUSTOM_ID) {
+                etRegex.setEnabled(true);
+                if (etRegex.getText() == null || etRegex.getText().length() == 0
+                        || TxtChapterRules.resolve(TxtChapterRules.PREFIX_PRESET + currentRule.id).regex
+                        .equals(etRegex.getText().toString())) {
+                    etRegex.setText("");
+                }
+                etRegex.requestFocus();
+                tvPreview.setText("输入 Java 正则表达式后点击「预览匹配」。");
+            } else {
+                int idx = checkedId - BASE_ID;
+                if (idx >= 0 && idx < presets.size()) {
+                    etRegex.setEnabled(false);
+                    etRegex.setText(presets.get(idx).regex);
+                    tvPreview.setText("点击「预览匹配」统计章节标题数。");
+                }
+            }
+        });
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("重新分章")
+                .setView(scroll)
+                .setPositiveButton("重新分章", null)
+                .setNeutralButton("预览匹配", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.setOnShowListener(d -> {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String spec = buildResplitSpec(group, presets, BASE_ID, CUSTOM_ID, etRegex);
+                if (spec == null) return;
+                dlg.dismiss();
+                applyResplit(spec);
+            });
+            dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                final String spec = buildResplitSpec(group, presets, BASE_ID, CUSTOM_ID, etRegex);
+                if (spec == null) return;
+                tvPreview.setText("正在统计匹配章节…");
+                final File file = new File(book.filePath);
+                executor.execute(() -> {
+                    try {
+                        int count = TxtEngine.previewMatchCount(file, spec);
+                        runOnUiThread(() -> {
+                            if (isFinishing() || !dlg.isShowing()) return;
+                            if (count <= 0) {
+                                tvPreview.setText("匹配到 0 章：未找到符合规则的标题行。继续分章时将按每 16000 字自动分段。");
+                            } else {
+                                tvPreview.setText("匹配到 " + count + " 章标题。点击「重新分章」应用。");
+                            }
+                        });
+                    } catch (Throwable t) {
+                        runOnUiThread(() -> {
+                            if (isFinishing() || !dlg.isShowing()) return;
+                            tvPreview.setText("统计失败：" + (t.getMessage() == null ? "读取文件失败" : t.getMessage()));
+                        });
+                    }
+                });
+            });
+        });
+        dlg.show();
+    }
+
+    private String buildResplitSpec(RadioGroup group, List<TxtChapterRules.Rule> presets,
+                                    int baseId, int customId, EditText etRegex) {
+        int checked = group.getCheckedRadioButtonId();
+        if (checked == customId) {
+            String raw = etRegex.getText() == null ? "" : etRegex.getText().toString().trim();
+            String err = TxtChapterRules.validateCustomRegex(raw);
+            if (err != null) {
+                etRegex.setError(err);
+                etRegex.requestFocus();
+                return null;
+            }
+            etRegex.setError(null);
+            return TxtChapterRules.encodeCustom(raw);
+        }
+        int idx = checked - baseId;
+        if (idx < 0 || idx >= presets.size()) return TxtChapterRules.SPEC_DEFAULT;
+        return TxtChapterRules.encodePreset(presets.get(idx));
+    }
+
+    private void applyResplit(String spec) {
+        if (book == null || index == null || resplitting) return;
+        final TxtEngine.Index oldIndex = index;
+        final BookRecord oldBook = book;
+        final File file = new File(oldBook.filePath);
+        final long globalOffset = TxtAnchorRemapper.toGlobal(oldIndex, currentChapter, currentOffset());
+        resplitting = true;
+        progressBar.setVisibility(View.VISIBLE);
+        executor.execute(() -> {
+            try {
+                TxtEngine.Index newIndex = TxtEngine.indexFile(file, spec);
+                if (newIndex.chapters.isEmpty()) throw new IllegalStateException("未生成任何章节");
+                java.util.Map<Integer, String> chapterTextCache = new java.util.HashMap<>();
+                // Remap existing notes to the new chapter layout while preserving absolute file offsets.
+                for (io.github.mcank845.reader.data.BookNoteRecord n : db.listNotes(oldBook.id)) {
+                    long gStart = TxtAnchorRemapper.toGlobal(oldIndex, n.chapterIndex, n.startOffset);
+                    long gEnd = TxtAnchorRemapper.toGlobal(oldIndex, n.chapterIndex, n.endOffset);
+                    TxtAnchorRemapper.Mapped mapped = TxtAnchorRemapper.remap(
+                            n.chapterIndex, n.startOffset, oldIndex, newIndex);
+                    String chText = loadChapterTextCached(newIndex, mapped.chapterIndex, chapterTextCache);
+                    int chLen = chText.length();
+                    int s = Math.max(0, Math.min(mapped.offset, chLen));
+                    int e = (int) Math.max(s, Math.min(chLen, s + Math.max(1L, gEnd - gStart)));
+                    if (e <= s && chLen > 0) e = Math.min(chLen, s + 1);
+                    String title = newIndex.chapters.get(mapped.chapterIndex).title;
+                    String hash = AnchorLocator.computeHash(chText, s, e, n.quoteText);
+                    float pct = AnchorLocator.percentOf(chText, s);
+                    db.updateNoteAnchor(n.id, mapped.chapterIndex, title, s, e, hash, pct);
+                }
+                // Remap existing bookmarks.
+                for (io.github.mcank845.reader.data.BookBookmarkRecord b : db.listBookmarks(oldBook.id)) {
+                    long gStart = TxtAnchorRemapper.toGlobal(oldIndex, b.chapterIndex, b.offset);
+                    long gEnd = TxtAnchorRemapper.toGlobal(oldIndex, b.chapterIndex, b.endOffset);
+                    TxtAnchorRemapper.Mapped mapped = TxtAnchorRemapper.remap(
+                            b.chapterIndex, b.offset, oldIndex, newIndex);
+                    String chText = loadChapterTextCached(newIndex, mapped.chapterIndex, chapterTextCache);
+                    int chLen = chText.length();
+                    int s = Math.max(0, Math.min(mapped.offset, chLen));
+                    int e = (int) Math.max(s, Math.min(chLen, s + Math.max(1L, gEnd - gStart)));
+                    if (e <= s && chLen > 0) e = Math.min(chLen, s + 1);
+                    String title = newIndex.chapters.get(mapped.chapterIndex).title;
+                    String hash = AnchorLocator.computeHash(chText, s, e, b.snippet);
+                    float pct = AnchorLocator.percentOf(chText, s);
+                    db.updateBookmarkAnchor(b.id, mapped.chapterIndex, title, s, e, b.snippet, hash, pct);
+                }
+
+                db.updateBookTxtSplitRule(oldBook.id, spec);
+                int newCh = TxtAnchorRemapper.chapterIndexForGlobal(newIndex, globalOffset);
+                TxtEngine.Chapter newChap = newIndex.chapters.get(newCh);
+                long newRel = Math.max(0L, Math.min(globalOffset - newChap.startChar,
+                        Math.max(0L, newChap.endChar - newChap.startChar)));
+                int newOff = (int) Math.min(Integer.MAX_VALUE, newRel);
+                String newText = loadChapterTextCached(newIndex, newCh, chapterTextCache);
+
+                runOnUiThread(() -> {
+                    resplitting = false;
+                    if (isFinishing()) return;
+                    progressBar.setVisibility(View.GONE);
+                    index = newIndex;
+                    BookRecord refreshed = db.getById(oldBook.id);
+                    if (refreshed != null) book = refreshed;
+                    currentChapter = newCh;
+                    currentChapterText = newText;
+                    pendingOffset = newOff;
+                    searchHighlightKeyword = null;
+                    historyStack.clear();
+                    if (undoBar != null) undoBar.hide();
+                    reconcileTxtAnchors(newCh, newText);
+                    repaginateCurrent(newOff, false);
+                    syncSeekControlsIfReady();
+                    Toast.makeText(this, "已重新分章，共 " + newIndex.chapters.size() + " 章，阅读位置已保留",
+                            Toast.LENGTH_LONG).show();
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    resplitting = false;
+                    if (isFinishing()) return;
+                    progressBar.setVisibility(View.GONE);
+                    Toast.makeText(this, "重新分章失败：" + (t.getMessage() == null ? "未知错误" : t.getMessage()),
+                            Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private static String loadChapterTextCached(TxtEngine.Index idx, int chapter,
+                                                java.util.Map<Integer, String> cache) throws Exception {
+        String cached = cache.get(chapter);
+        if (cached != null) return cached;
+        String text = TxtEngine.readChapter(idx, chapter);
+        cache.put(chapter, text);
+        return text;
+    }
+
     private void loadIndexAndOpen() {
         progressBar.setVisibility(View.VISIBLE);
         executor.execute(() -> {
             try {
-                TxtEngine.Index idx = TxtEngine.indexFile(new File(book.filePath));
+                TxtEngine.Index idx = TxtEngine.indexFile(new File(book.filePath),
+                        book.txtSplitRule == null ? "" : book.txtSplitRule);
                 int targetChapter = Math.max(0, Math.min(currentChapter, Math.max(0, idx.chapters.size() - 1)));
                 String text = TxtEngine.readChapter(idx, targetChapter);
                 runOnUiThread(() -> {
@@ -392,6 +661,7 @@ public class TxtReadActivity extends AppCompatActivity {
                     index = idx;
                     currentChapter = targetChapter;
                     currentChapterText = text;
+                    reconcileTxtAnchors(targetChapter, text);
                     repaginateCurrent(pendingOffset);
                     syncSeekControlsIfReady();
                 });
@@ -451,6 +721,7 @@ public class TxtReadActivity extends AppCompatActivity {
                     progressBar.setVisibility(View.GONE);
                     currentChapter = chapterIdx;
                     currentChapterText = text;
+                    reconcileTxtAnchors(chapterIdx, text);
                     repaginateCurrent(gotoEnd ? Integer.MAX_VALUE : offset, true);
                     saveProgress();
                     if (ttsAutoJump && pendingTtsFeedChapter == chapterIdx && book != null && index != null) {
