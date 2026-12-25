@@ -53,6 +53,19 @@
             android:layout_marginBottom="6dp"
             android:layout_weight="1">
 
+            <!-- 1.9.3 Page-turn transition underlay: previous page snapshot, drawn below tv_page_content. -->
+            <TextView
+                android:id="@+id/tv_page_ghost"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clickable="false"
+                android:focusable="false"
+                android:importantForAccessibility="no"
+                android:includeFontPadding="false"
+                android:textColor="@color/reader_fg_paper"
+                android:textSize="18sp"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/tv_page_content"
                 android:layout_width="match_parent"

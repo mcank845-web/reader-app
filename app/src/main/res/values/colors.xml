@@ -22,18 +22,37 @@
     <color name="badge_txt">#3D5A80</color>
     <color name="badge_epub">#2A9D8F</color>
     <color name="badge_pdf">#C44536</color>
+    <!-- PDF page canvas is always white paper, independent of the app light/dark theme. -->
+    <color name="pdf_page_paper">#FFFFFF</color>
 
-    <!-- 1.2.0 Dark archive bookshelf & TOC sheet palette -->
-    <color name="archive_bg">#111113</color>
-    <color name="archive_surface">#1C1C20</color>
-    <color name="archive_surface_elevated">#26262B</color>
-    <color name="archive_surface_pressed">#323238</color>
-    <color name="archive_text_primary">#F4F4F6</color>
-    <color name="archive_text_secondary">#9E9EA7</color>
-    <color name="archive_text_muted">#74747E</color>
-    <color name="archive_accent">#E68A5C</color>
-    <color name="archive_accent_bg">#2E231D</color>
-    <color name="archive_divider">#28282E</color>
-    <color name="archive_stroke">#34343B</color>
-    <color name="archive_nav_bg">#F71F1F23</color>
+    <!-- 1.9.3 Light archive palette (warm paper / ink). Night values live in values-night/colors.xml
+         and keep the pre-1.9.3 dark archive palette byte-for-byte. -->
+    <color name="archive_bg">#F2EDE3</color>
+    <color name="archive_surface">#FAF6EE</color>
+    <color name="archive_surface_elevated">#EDE4D5</color>
+    <color name="archive_surface_pressed">#E3D7C4</color>
+    <color name="archive_text_primary">#2A231C</color>
+    <color name="archive_text_secondary">#655A4D</color>
+    <color name="archive_text_muted">#72675A</color>
+    <color name="archive_accent">#A94820</color>
+    <color name="archive_accent_bg">#F4E2D3</color>
+    <color name="archive_accent_soft">#66A94820</color>
+    <color name="archive_divider">#DCD0BE</color>
+    <color name="archive_stroke">#D4C6B2</color>
+    <color name="archive_nav_bg">#F7FAF6EE</color>
+
+    <color name="archive_overlay">#FCFAF6EE</color>
+    <color name="archive_overlay_pill">#F0E7D9</color>
+    <color name="archive_ripple">#1FA94820</color>
+    <color name="archive_ripple_soft">#14000000</color>
+    <color name="archive_on_accent">#FFFFFF</color>
+    <color name="archive_stats_on_accent">#FFFFFF</color>
+    <color name="archive_danger">#B3261E</color>
+    <color name="archive_info">#1D6A96</color>
+    <color name="archive_seek_track">#DED2BF</color>
+    <color name="archive_handle">#C7B8A2</color>
+    <color name="archive_handle_alt">#C2B39E</color>
+    <color name="archive_subbar">#EAE0D0</color>
+    <color name="archive_pdf_error">#B3261E</color>
+    <color name="archive_icon_more">#655A4D</color>
 </resources>

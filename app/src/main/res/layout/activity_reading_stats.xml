@@ -597,7 +597,7 @@
                                     android:paddingEnd="12dp"
                                     android:paddingBottom="5dp"
                                     android:text="近 7 天"
-                                    android:textColor="#16161A"
+                                    android:textColor="@color/archive_stats_on_accent"
                                     android:textSize="11sp"
                                     android:textStyle="bold" />
 

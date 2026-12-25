@@ -10,20 +10,23 @@
         <item name="colorSurface">@color/card_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightStatusBar">@bool/window_light_system_bars</item>
     </style>
 
     <style name="Theme.ReaderApp.Reader" parent="Theme.ReaderApp">
         <item name="android:windowActionModeOverlay">true</item>
     </style>
 
-    <style name="ThemeOverlay.ReaderApp.Toolbar" parent="ThemeOverlay.MaterialComponents.Dark.ActionBar">
-        <item name="colorControlNormal">#FFFFFF</item>
-        <item name="android:textColorPrimary">#FFFFFF</item>
-        <item name="actionMenuTextColor">#FFFFFF</item>
+    <!-- Light default toolbar overlay: dark icons/text on the light archive surface.
+         values-night/themes.xml overrides this with the original dark ActionBar overlay. -->
+    <style name="ThemeOverlay.ReaderApp.Toolbar" parent="ThemeOverlay.MaterialComponents.ActionBar">
+        <item name="colorControlNormal">@color/archive_text_primary</item>
+        <item name="android:textColorPrimary">@color/archive_text_primary</item>
+        <item name="android:textColorSecondary">@color/archive_text_secondary</item>
+        <item name="actionMenuTextColor">@color/archive_text_primary</item>
     </style>
 
-    <!-- 1.9.0 Dark archive dialog theme (reader style dialog) -->
+    <!-- 1.9.0 Archive dialog theme (reader style dialog), now follows the app light/dark palette. -->
     <style name="Theme.ReaderApp.Dialog" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
         <item name="colorSurface">@color/archive_surface</item>
         <item name="colorOnSurface">@color/archive_text_primary</item>

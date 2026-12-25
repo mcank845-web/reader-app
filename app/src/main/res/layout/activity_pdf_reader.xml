@@ -25,7 +25,7 @@
                 android:layout_gravity="center"
                 android:layout_margin="10dp"
                 android:adjustViewBounds="true"
-                android:background="#FFFFFF"
+                android:background="@color/pdf_page_paper"
                 android:contentDescription="PDF 页面"
                 android:elevation="4dp"
                 android:scaleType="fitCenter" />
@@ -44,7 +44,7 @@
                 android:layout_gravity="center"
                 android:gravity="center"
                 android:padding="24dp"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/archive_pdf_error"
                 android:textSize="15sp"
                 android:visibility="gone" />
 
@@ -77,7 +77,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#18181B"
+            android:background="@color/archive_subbar"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="16dp"

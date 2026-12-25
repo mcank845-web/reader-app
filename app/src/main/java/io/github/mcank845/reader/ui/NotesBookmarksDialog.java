@@ -298,7 +298,7 @@ public final class NotesBookmarksDialog {
 
         MaterialButton btnExport = new MaterialButton(activity);
         btnExport.setText("导出 MD/TXT");
-        btnExport.setTextColor(Color.WHITE);
+        btnExport.setTextColor(activity.getColor(R.color.archive_on_accent));
         btnExport.setBackgroundColor(activity.getColor(R.color.archive_accent));
         btnExport.setOnClickListener(v -> {
             dialog.dismiss();
@@ -422,7 +422,7 @@ public final class NotesBookmarksDialog {
                             TextView tvMeta = new TextView(activity);
                             tvMeta.setText((b.chapterTitle.isEmpty() ? ("第 " + (b.chapterIndex + 1) + " 章") : b.chapterTitle)
                                     + " · " + sdf.format(new Date(b.createdAt)));
-                            tvMeta.setTextColor(0xFF4FC3F7);
+                            tvMeta.setTextColor(activity.getColor(R.color.archive_info));
                             tvMeta.setTextSize(11f);
                             card.addView(tvMeta);
 

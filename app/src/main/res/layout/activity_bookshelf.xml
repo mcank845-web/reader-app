@@ -419,7 +419,7 @@
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:gravity="center"
                 android:text="删除"
-                android:textColor="#EF5350"
+                android:textColor="@color/archive_danger"
                 android:textSize="14sp"
                 android:textStyle="bold" />
         </LinearLayout>

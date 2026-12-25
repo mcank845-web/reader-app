@@ -27,7 +27,7 @@
         android:id="@+id/tv_status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#18181B"
+        android:background="@color/archive_subbar"
         android:paddingHorizontal="16dp"
         android:paddingVertical="8dp"
         android:text="正在启动 Tomato 下载器…"
@@ -91,7 +91,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="42dp"
                     android:text="重启下载器"
-                    android:textColor="#FFFFFF"
+                    android:textColor="@color/archive_on_accent"
                     app:backgroundTint="@color/archive_accent"
                     app:cornerRadius="21dp" />
 

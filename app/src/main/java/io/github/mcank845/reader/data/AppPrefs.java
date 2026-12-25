@@ -22,6 +22,7 @@ public final class AppPrefs {
     public static final String KEY_READER_THEME = "reader_theme"; // paper | white | green | night
     public static final String KEY_READER_BG_PATH = "reader_bg_path";
     public static final String KEY_READER_BG_DIM = "reader_bg_dim";
+    public static final String KEY_PAGE_TURN_ANIMATION = "page_turn_animation"; // boolean, default true
     public static final String KEY_TOMATO_PASSWORD = "tomato_password";
     public static final String KEY_TOMATO_DATA_DIR = "tomato_data_dir";
     public static final String KEY_TTS_BASE_URL = "tts_base_url";
@@ -177,6 +178,15 @@ public final class AppPrefs {
     public static boolean hasCustomReaderBackground(Context ctx) {
         String path = getReaderBackgroundPath(ctx);
         return !path.isEmpty() && new File(path).isFile();
+    }
+
+    /** Page-turn transition animation switch; enabled by default. */
+    public static boolean isPageTurnAnimationEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_PAGE_TURN_ANIMATION, true);
+    }
+
+    public static void setPageTurnAnimationEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_PAGE_TURN_ANIMATION, enabled).apply();
     }
 
     public static String getTomatoPassword(Context ctx) {

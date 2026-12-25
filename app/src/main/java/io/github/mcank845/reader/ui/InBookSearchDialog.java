@@ -150,7 +150,7 @@ public final class InBookSearchDialog {
 
         MaterialButton btnSearch = new MaterialButton(activity);
         btnSearch.setText("搜索");
-        btnSearch.setTextColor(Color.WHITE);
+        btnSearch.setTextColor(activity.getColor(R.color.archive_on_accent));
         btnSearch.setBackgroundColor(activity.getColor(R.color.archive_accent));
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, (int) (42 * dp));

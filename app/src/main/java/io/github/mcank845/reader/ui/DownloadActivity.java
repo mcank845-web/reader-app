@@ -61,7 +61,7 @@ public class DownloadActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         // Dark archive style uses light status/navigation bar icons.
-        SystemBarsHelper.enableEdgeToEdge(this, true, true);
+        SystemBarsHelper.applyAppThemeSystemBars(this);
         setContentView(R.layout.activity_download);
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);

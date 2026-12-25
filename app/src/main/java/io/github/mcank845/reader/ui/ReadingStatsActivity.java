@@ -117,7 +117,7 @@ public class ReadingStatsActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        SystemBarsHelper.enableEdgeToEdge(this, true, true);
+        SystemBarsHelper.applyAppThemeSystemBars(this);
         setContentView(R.layout.activity_reading_stats);
         db = BookDatabaseHelper.getInstance(getApplicationContext());
 
@@ -126,7 +126,7 @@ public class ReadingStatsActivity extends AppCompatActivity {
         colorSecondary = ContextCompat.getColor(this, R.color.archive_text_secondary);
         colorMuted = ContextCompat.getColor(this, R.color.archive_text_muted);
         colorDivider = ContextCompat.getColor(this, R.color.archive_divider);
-        colorOnAccent = Color.parseColor("#16161A");
+        colorOnAccent = ContextCompat.getColor(this, R.color.archive_stats_on_accent);
 
         View root = findViewById(R.id.root);
         View header = findViewById(R.id.stats_header);

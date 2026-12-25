@@ -1,6 +1,7 @@
 package io.github.mcank845.reader.util;
 
 import android.app.Activity;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.view.View;
 import android.view.ViewGroup;
@@ -30,6 +31,21 @@ public final class SystemBarsHelper {
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
         setSystemBarAppearance(activity, lightStatusBarIcons, lightNavBarIcons);
+    }
+
+    /** True when the current activity configuration uses the night (dark) resource set. */
+    public static boolean isNightTheme(Activity activity) {
+        int uiMode = activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return uiMode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * Edge-to-edge for app-theme-driven (non-paper) screens: dark theme keeps light system bar
+     * icons, light theme switches them to dark icons so they stay readable on the light palette.
+     */
+    public static void applyAppThemeSystemBars(Activity activity) {
+        boolean lightIcons = isNightTheme(activity);
+        enableEdgeToEdge(activity, lightIcons, lightIcons);
     }
 
     public static void setSystemBarAppearance(Activity activity, boolean lightStatusBarIcons, boolean lightNavBarIcons) {

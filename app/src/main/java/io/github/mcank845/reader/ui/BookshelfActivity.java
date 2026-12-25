@@ -166,7 +166,7 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         // Dark archive shell uses light status/nav icons on dark background.
-        SystemBarsHelper.enableEdgeToEdge(this, true, true);
+        SystemBarsHelper.applyAppThemeSystemBars(this);
         setContentView(R.layout.activity_bookshelf);
 
         db = BookDatabaseHelper.getInstance(this);

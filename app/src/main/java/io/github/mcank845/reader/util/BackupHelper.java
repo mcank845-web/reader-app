@@ -99,6 +99,7 @@ public final class BackupHelper {
         prefsJson.put("fontFamily", AppPrefs.getFontFamily(ctx));
         prefsJson.put("readerTheme", AppPrefs.getReaderTheme(ctx));
         prefsJson.put("readerBgDim", AppPrefs.getReaderBackgroundDim(ctx));
+        prefsJson.put("pageTurnAnimation", AppPrefs.isPageTurnAnimationEnabled(ctx));
         prefsJson.put("ttsBaseUrl", AppPrefs.getTtsBaseUrl(ctx));
         prefsJson.put("ttsModel", AppPrefs.getTtsModel(ctx));
         prefsJson.put("ttsVoice", AppPrefs.getTtsVoice(ctx));
@@ -297,6 +298,9 @@ public final class BackupHelper {
                 if (prefsJson.has("lineSpacing")) AppPrefs.setLineSpacing(ctx, (float) prefsJson.optDouble("lineSpacing", 1.5));
                 if (prefsJson.has("fontFamily")) AppPrefs.setFontFamily(ctx, prefsJson.optString("fontFamily", "sans"));
                 if (prefsJson.has("readerTheme")) AppPrefs.setReaderTheme(ctx, prefsJson.optString("readerTheme", AppPrefs.READER_PAPER));
+                if (prefsJson.has("pageTurnAnimation")) {
+                    AppPrefs.setPageTurnAnimationEnabled(ctx, prefsJson.optBoolean("pageTurnAnimation", true));
+                }
                 if (prefsJson.has("readerBgDim")) {
                     AppPrefs.setReaderBackgroundDim(ctx, (float) prefsJson.optDouble("readerBgDim", AppPrefs.READER_BG_DIM_DEFAULT));
                 } else if (overwriteExisting) {

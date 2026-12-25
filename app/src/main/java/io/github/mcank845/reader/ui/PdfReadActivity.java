@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -28,6 +29,7 @@ import io.github.mcank845.pdfkit.PdfBook;
 import io.github.mcank845.pdfkit.PdfKit;
 import io.github.mcank845.pdfkit.PdfKitException;
 import io.github.mcank845.reader.R;
+import io.github.mcank845.reader.data.AppPrefs;
 import io.github.mcank845.reader.data.BookDatabaseHelper;
 import io.github.mcank845.reader.data.BookRecord;
 import io.github.mcank845.reader.data.ReadingStatsTracker;
@@ -55,11 +57,12 @@ public class PdfReadActivity extends AppCompatActivity {
     private int currentPage = 0;
     private Bitmap currentBitmap;
     private boolean overlaysVisible = false;
+    private int lastRenderedPage = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        SystemBarsHelper.enableEdgeToEdge(this, true, true);
+        SystemBarsHelper.applyAppThemeSystemBars(this);
         setContentView(R.layout.activity_pdf_reader);
 
         db = BookDatabaseHelper.getInstance(this);
@@ -152,6 +155,7 @@ public class PdfReadActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        ivPage.animate().cancel();
         ivPage.setImageDrawable(null);
         if (currentBitmap != null && !currentBitmap.isRecycled()) {
             currentBitmap.recycle();
@@ -238,10 +242,29 @@ public class PdfReadActivity extends AppCompatActivity {
                     tvError.setVisibility(View.GONE);
                     Bitmap old = currentBitmap;
                     currentBitmap = bmp;
+                    ivPage.animate().cancel();
+                    ivPage.setTranslationX(0f);
+                    ivPage.setAlpha(1f);
                     ivPage.setImageBitmap(bmp);
                     if (old != null && old != bmp && !old.isRecycled()) {
                         old.recycle();
                     }
+                    // 1.9.3 Optional smooth page change for PDF bitmaps: slide + fade-in in turn direction.
+                    int previousPage = lastRenderedPage;
+                    boolean animate = previousPage >= 0 && safeIdx != previousPage
+                            && AppPrefs.isPageTurnAnimationEnabled(this);
+                    if (animate) {
+                        float distance = ivPage.getWidth() > 0 ? ivPage.getWidth() * 0.22f : 96f;
+                        ivPage.setTranslationX(safeIdx > previousPage ? distance : -distance);
+                        ivPage.setAlpha(0f);
+                        ivPage.animate()
+                                .translationX(0f)
+                                .alpha(1f)
+                                .setDuration(220L)
+                                .setInterpolator(new DecelerateInterpolator())
+                                .start();
+                    }
+                    lastRenderedPage = safeIdx;
                     currentPage = safeIdx;
                     tvPageSize.setText(size.width + "×" + size.height + " pt");
                     tvPageIndicator.setText("第 " + (safeIdx + 1) + " / " + pageCount + " 页");

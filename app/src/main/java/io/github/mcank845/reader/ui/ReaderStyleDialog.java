@@ -18,6 +18,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.switchmaterial.SwitchMaterial;
 
 import java.util.Locale;
 
@@ -134,6 +135,10 @@ public final class ReaderStyleDialog {
             ((RadioButton) view.findViewById(R.id.rb_bg_paper)).setChecked(true);
         }
 
+        // 1.9.3 Page-turn animation switch (default on)
+        SwitchMaterial swPageAnimation = view.findViewById(R.id.sw_page_animation);
+        swPageAnimation.setChecked(AppPrefs.isPageTurnAnimationEnabled(context));
+
         // --- 1.9.0 Custom background section ---
         refreshBackgroundStatus();
 
@@ -199,6 +204,7 @@ public final class ReaderStyleDialog {
                     } else {
                         AppPrefs.setReaderTheme(context, AppPrefs.READER_PAPER);
                     }
+                    AppPrefs.setPageTurnAnimationEnabled(context, swPageAnimation.isChecked());
                     if (onApplied != null) {
                         onApplied.run();
                     }

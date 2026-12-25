@@ -44,6 +44,7 @@ import io.github.mcank845.reader.util.BookImporter;
 import io.github.mcank845.reader.util.BookRouter;
 import io.github.mcank845.reader.util.EpubChapterRenderer;
 import io.github.mcank845.reader.util.ReaderBackgroundController;
+import io.github.mcank845.reader.util.ReaderPageTransition;
 import io.github.mcank845.reader.util.SwipeTapHelper;
 import io.github.mcank845.reader.util.SystemBarsHelper;
 
@@ -87,6 +88,10 @@ public class EpubReadActivity extends AppCompatActivity {
     private boolean pendingExportMarkdown = true;
     private ReaderBackgroundController backgroundController;
     private ReaderStyleDialog styleDialog;
+    private ReaderPageTransition pageTransition;
+    private int lastRenderedChapter = -1;
+    private int lastRenderedStart = -1;
+    private boolean hasRenderedPage = false;
 
     private final ActivityResultLauncher<String[]> bgPickerLauncher =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
@@ -137,6 +142,7 @@ public class EpubReadActivity extends AppCompatActivity {
         root = findViewById(R.id.reader_root);
         tvHeader = findViewById(R.id.tv_chapter_header);
         tvContent = findViewById(R.id.tv_page_content);
+        pageTransition = new ReaderPageTransition(tvContent, findViewById(R.id.tv_page_ghost));
         tvFooterLeft = findViewById(R.id.tv_page_footer_left);
         tvFooterRight = findViewById(R.id.tv_page_footer_right);
         progressBar = findViewById(R.id.progress_bar);
@@ -268,6 +274,7 @@ public class EpubReadActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (pageTransition != null) pageTransition.cancel();
         if (backgroundController != null) backgroundController.release();
         if (ttsController != null) ttsController.detach();
         final EpubBook toClose = epubBook;
@@ -301,6 +308,7 @@ public class EpubReadActivity extends AppCompatActivity {
     }
 
     private void applyStyle() {
+        if (pageTransition != null) pageTransition.cancel();
         int bg = AppPrefs.resolveReaderBg(this);
         int fg = AppPrefs.resolveReaderFg(this);
         float sizeSp = AppPrefs.getFontSizeSp(this);
@@ -446,7 +454,7 @@ public class EpubReadActivity extends AppCompatActivity {
                     pages = computedPages;
                     currentPage = targetPage;
                     tvHeader.setText(ref.getTitle());
-                    renderCurrentPage();
+                    renderCurrentPage(countPageTurn);
                     saveProgress();
                     if (countPageTurn) {
                         trackPageTurn();
@@ -509,7 +517,7 @@ public class EpubReadActivity extends AppCompatActivity {
                     int oldPage = currentPage;
                     pages = computedPages;
                     currentPage = targetPage;
-                    renderCurrentPage();
+                    renderCurrentPage(countPageTurn);
                     if (countPageTurn && targetPage != oldPage) {
                         trackPageTurn();
                     }
@@ -521,6 +529,10 @@ public class EpubReadActivity extends AppCompatActivity {
     }
 
     private void renderCurrentPage() {
+        renderCurrentPage(true);
+    }
+
+    private void renderCurrentPage(boolean allowAnimation) {
         if (rendered == null || pages.isEmpty()) return;
         currentPage = Math.max(0, Math.min(currentPage, pages.size() - 1));
         Page page = pages.get(currentPage);
@@ -543,8 +555,41 @@ public class EpubReadActivity extends AppCompatActivity {
         if (ttsController != null) {
             pageText = ttsController.applyHighlight(pageText, s, e);
         }
-        tvContent.setText(pageText, TextView.BufferType.SPANNABLE);
-        tvContent.scrollTo(0, 0);
+
+        boolean animate = allowAnimation
+                && AppPrefs.isPageTurnAnimationEnabled(this)
+                && hasRenderedPage;
+        int direction = ReaderPageTransition.DIRECTION_NEXT;
+        if (animate) {
+            if (currentChapter == lastRenderedChapter) {
+                if (s == lastRenderedStart) {
+                    animate = false;
+                } else {
+                    direction = s > lastRenderedStart
+                            ? ReaderPageTransition.DIRECTION_NEXT
+                            : ReaderPageTransition.DIRECTION_PREV;
+                }
+            } else {
+                direction = currentChapter > lastRenderedChapter
+                        ? ReaderPageTransition.DIRECTION_NEXT
+                        : ReaderPageTransition.DIRECTION_PREV;
+            }
+        }
+        final CharSequence displayText = pageText;
+        Runnable commit = () -> {
+            tvContent.setText(displayText, TextView.BufferType.SPANNABLE);
+            tvContent.scrollTo(0, 0);
+        };
+        if (animate && pageTransition != null) {
+            pageTransition.animate(direction, commit);
+        } else {
+            if (pageTransition != null) pageTransition.cancel();
+            commit.run();
+        }
+        lastRenderedChapter = currentChapter;
+        lastRenderedStart = s;
+        hasRenderedPage = true;
+
         tvFooterRight.setText((currentPage + 1) + "/" + pages.size() + " · "
                 + (currentChapter + 1) + "/" + chapterCount + "章");
     }
