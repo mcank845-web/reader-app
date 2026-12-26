@@ -87,6 +87,11 @@ public final class ReadingStatsCalculator {
         for (ReadingSessionRecord s : sortedAsc) {
             long dur = s.durationMs;
             stats.totalDurationMs += dur;
+            if (s.isTts()) {
+                stats.ttsDurationMs += dur;
+            } else {
+                stats.foregroundDurationMs += dur;
+            }
             stats.totalPages += Math.max(0, s.pagesRead);
             stats.totalChars += Math.max(0, s.charsRead);
             stats.sessionCount++;
@@ -527,7 +532,7 @@ public final class ReadingStatsCalculator {
             String title = rec == null ? "已移除的书籍"
                     : (rec.title == null || rec.title.trim().isEmpty() ? "未命名" : rec.title);
             stats.timeline.add(new ReadingStats.TimelineEntry(
-                    s.bookId, title, s.startAt, s.endAt, s.durationMs, s.pagesRead, s.charsRead));
+                    s.bookId, title, s.startAt, s.endAt, s.durationMs, s.pagesRead, s.charsRead, s.source));
         }
     }
 }

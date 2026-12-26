@@ -126,16 +126,30 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
     private final ActivityResultLauncher<Uri> importTreeLauncher =
             registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), treeUri -> {
                 if (treeUri == null) return;
-                Toast.makeText(this, "正在扫描文件夹…", Toast.LENGTH_SHORT).show();
+                ImportProgressDialog dlg = ImportProgressDialog.show(this, "递归导入文件夹");
+                dlg.updateScanning(0, 0);
                 executor.execute(() -> {
-                    List<Uri> uris = io.github.mcank845.reader.util.TreeImportHelper.collectBookUris(
-                            getApplicationContext(), treeUri);
+                    io.github.mcank845.reader.util.TreeImportHelper.ScanResult scan =
+                            io.github.mcank845.reader.util.TreeImportHelper.scanBookUris(
+                                    getApplicationContext(), treeUri, dlg.getCancelFlag(),
+                                    (dirs, files, name) -> runOnUiThread(() -> {
+                                        if (!isFinishing() && !isDestroyed()) {
+                                            dlg.updateScanning(dirs, files);
+                                        }
+                                    }));
                     runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        if (uris.isEmpty()) {
+                        if (isFinishing() || isDestroyed()) {
+                            dlg.dismiss();
+                            return;
+                        }
+                        if (scan.cancelled) {
+                            dlg.dismiss();
+                            Toast.makeText(this, "已取消扫描", Toast.LENGTH_SHORT).show();
+                        } else if (scan.uris.isEmpty()) {
+                            dlg.dismiss();
                             Toast.makeText(this, "未在该目录找到 TXT / EPUB / PDF 文件", Toast.LENGTH_SHORT).show();
                         } else {
-                            importUris(uris);
+                            importUrisWithDialog(scan.uris, dlg);
                         }
                     });
                 });
@@ -794,13 +808,33 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
     }
 
     private void importUris(List<Uri> uris) {
-        Toast.makeText(this, "正在导入 " + uris.size() + " 个文件…", Toast.LENGTH_SHORT).show();
+        if (uris == null || uris.isEmpty()) return;
+        ImportProgressDialog dlg = ImportProgressDialog.show(this, "导入书籍");
+        importUrisWithDialog(uris, dlg);
+    }
+
+    private void importUrisWithDialog(List<Uri> uris, ImportProgressDialog dlg) {
+        final int total = uris.size();
+        dlg.updateImporting("正在去重与解析", 0, total, 0, 0, 0);
         executor.execute(() -> {
             int ok = 0;
             int dup = 0;
             int fail = 0;
+            int processed = 0;
+            boolean cancelled = false;
             Map<String, Integer> failReasons = new LinkedHashMap<>();
             for (Uri uri : uris) {
+                if (dlg.isCancelled()) {
+                    cancelled = true;
+                    break;
+                }
+                processed++;
+                final int pNow = processed, okNow = ok, dupNow = dup, failNow = fail;
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        dlg.updateImporting("正在去重与解析", pNow, total, okNow, dupNow, failNow);
+                    }
+                });
                 BookImporter.ImportResult res = BookImporter.importUri(getApplicationContext(), uri);
                 if (res.ok) {
                     ok++;
@@ -815,18 +849,21 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
                 }
             }
             final int okC = ok, dupC = dup, failC = fail;
+            final boolean wasCancelled = cancelled;
             final String failSummary = formatImportFailureSummary(failReasons);
             runOnUiThread(() -> {
+                dlg.dismiss();
                 if (isFinishing()) return;
                 refreshBooks();
                 StringBuilder msg = new StringBuilder();
+                if (wasCancelled) msg.append("已取消，");
                 if (okC > 0) msg.append("导入成功 ").append(okC).append(" 本");
                 if (dupC > 0) {
-                    if (msg.length() > 0) msg.append("，");
-                    msg.append("已存在 ").append(dupC).append(" 本");
+                    if (msg.length() > 0 && !msg.toString().endsWith("，")) msg.append("，");
+                    msg.append("去重跳过 ").append(dupC).append(" 本");
                 }
                 if (failC > 0) {
-                    if (msg.length() > 0) msg.append("，");
+                    if (msg.length() > 0 && !msg.toString().endsWith("，")) msg.append("，");
                     msg.append("失败 ").append(failC).append(" 本");
                     if (!failSummary.isEmpty()) {
                         msg.append("（").append(failSummary).append("）");

@@ -121,6 +121,27 @@ public class EpubReadActivity extends AppCompatActivity {
                 if (uri != null) importCustomBackground(uri);
             });
 
+    private final ActivityResultLauncher<String[]> fontPickerLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+                if (uri == null) return;
+                executor.execute(() -> {
+                    io.github.mcank845.reader.util.ReaderFontController.ImportResult res =
+                            io.github.mcank845.reader.util.ReaderFontController.importFontFromUri(
+                                    getApplicationContext(), uri);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (res.ok) {
+                            applyStyle();
+                            if (this.rendered != null) paginateRendered(currentOffset(), null);
+                            if (styleDialog != null) styleDialog.refreshFontStatus();
+                            Toast.makeText(this, "已导入字体：" + res.displayName, Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(this, res.error == null ? "字体导入失败" : res.error, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                });
+            });
+
     private final androidx.activity.result.ActivityResultLauncher<String> notesExportLauncher =
             registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/*"), uri -> {
                 if (uri == null || bookRecord == null) return;
@@ -235,6 +256,19 @@ public class EpubReadActivity extends AppCompatActivity {
                     @Override
                     public void onBackgroundLiveChanged() {
                         if (backgroundController != null) backgroundController.refresh();
+                    }
+
+                    @Override
+                    public void onPickCustomFontRequested() {
+                        fontPickerLauncher.launch(new String[]{
+                                "font/*", "application/x-font-ttf",
+                                "application/x-font-opentype", "application/octet-stream"});
+                    }
+
+                    @Override
+                    public void onStyleLiveChanged() {
+                        applyStyle();
+                        if (rendered != null) paginateRendered(currentOffset(), null);
                     }
                 }, () -> {
                     applyStyle();
@@ -408,6 +442,11 @@ public class EpubReadActivity extends AppCompatActivity {
         tvContent.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
         tvContent.setLineSpacing(0f, spacing);
         tvContent.setTypeface(AppPrefs.resolveTypeface(this));
+        int marginPx = Math.round(AppPrefs.getMarginHorizontalDp(this) * getResources().getDisplayMetrics().density);
+        View wrapper = findViewById(R.id.reader_content_wrapper);
+        if (wrapper != null) {
+            wrapper.setPadding(marginPx, wrapper.getPaddingTop(), marginPx, wrapper.getPaddingBottom());
+        }
         applyKeepScreenOn();
         if (backgroundController != null) backgroundController.refresh();
         updateSystemBarIcons();
@@ -740,7 +779,10 @@ public class EpubReadActivity extends AppCompatActivity {
                         : ReaderPageTransition.DIRECTION_PREV;
             }
         }
-        final CharSequence displayText = pageText;
+        int paraPx = Math.round(AppPrefs.getParagraphSpacingDp(this) * getResources().getDisplayMetrics().density);
+        final CharSequence displayText = paraPx > 0
+                ? io.github.mcank845.reader.util.ReaderParagraphSpacing.apply(pageText, paraPx)
+                : pageText;
         Runnable commit = () -> {
             tvContent.setText(displayText, TextView.BufferType.SPANNABLE);
             tvContent.scrollTo(0, 0);

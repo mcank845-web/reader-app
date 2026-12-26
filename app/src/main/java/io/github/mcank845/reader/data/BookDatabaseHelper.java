@@ -22,7 +22,7 @@ import java.util.List;
  */
 public final class BookDatabaseHelper extends SQLiteOpenHelper {
     private static final String DB_NAME = "reader_library.db";
-    private static final int DB_VERSION = 7;
+    private static final int DB_VERSION = 8;
 
     private static final String TABLE_BOOKS = "books";
     private static final String COL_ID = "id";
@@ -141,6 +141,7 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         createV4Tables(db);
         createV6Columns(db);
         createV7Columns(db);
+        createV8Columns(db);
     }
 
     @Override
@@ -175,6 +176,22 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         }
         if (oldVersion < 7) {
             createV7Columns(db);
+        }
+        if (oldVersion < 8) {
+            createV8Columns(db);
+        }
+    }
+
+    /** 1.13.0 schema v8: separate foreground reading vs TTS listening time + indexes. */
+    private static void createV8Columns(SQLiteDatabase db) {
+        addColumnIfMissing(db, TABLE_READING_SESSIONS, "session_source",
+                "TEXT NOT NULL DEFAULT '" + ReadingSessionRecord.SOURCE_FOREGROUND + "'");
+        try {
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_books_folder ON " + TABLE_BOOKS
+                    + "(" + COL_FOLDER_ID + ")");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_notes_book ON " + TABLE_NOTES + "(book_id)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON " + TABLE_BOOKMARKS + "(book_id)");
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1205,6 +1222,13 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
 
     public synchronized long insertReadingSession(long bookId, long startAt, long endAt, long durationMs,
                                                   int pagesRead, int charsRead, int hourOfDay, String dateKey) {
+        return insertReadingSession(bookId, startAt, endAt, durationMs, pagesRead, charsRead, hourOfDay,
+                dateKey, ReadingSessionRecord.SOURCE_FOREGROUND);
+    }
+
+    public synchronized long insertReadingSession(long bookId, long startAt, long endAt, long durationMs,
+                                                  int pagesRead, int charsRead, int hourOfDay, String dateKey,
+                                                  String source) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues cv = new ContentValues();
         cv.put("book_id", bookId);
@@ -1215,6 +1239,8 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         cv.put("chars_read", Math.max(0, charsRead));
         cv.put("hour_of_day", Math.max(0, Math.min(23, hourOfDay)));
         cv.put("date_key", dateKey == null ? "" : dateKey);
+        cv.put("session_source", ReadingSessionRecord.SOURCE_TTS.equals(source)
+                ? ReadingSessionRecord.SOURCE_TTS : ReadingSessionRecord.SOURCE_FOREGROUND);
         return db.insert(TABLE_READING_SESSIONS, null, cv);
     }
 
@@ -1222,7 +1248,7 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
         List<ReadingSessionRecord> out = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT id, book_id, start_at, end_at, duration_ms, pages_read, chars_read, hour_of_day, date_key "
+                "SELECT id, book_id, start_at, end_at, duration_ms, pages_read, chars_read, hour_of_day, date_key, session_source "
                         + "FROM " + TABLE_READING_SESSIONS + " ORDER BY start_at ASC, id ASC", null)) {
             while (c.moveToNext()) {
                 out.add(new ReadingSessionRecord(
@@ -1234,7 +1260,8 @@ public final class BookDatabaseHelper extends SQLiteOpenHelper {
                         c.getInt(5),
                         c.getInt(6),
                         c.getInt(7),
-                        c.getString(8)));
+                        c.getString(8),
+                        c.getString(9)));
             }
         }
         return out;

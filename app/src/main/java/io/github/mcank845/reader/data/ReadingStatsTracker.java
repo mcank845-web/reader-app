@@ -8,17 +8,14 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 
 /**
- * Real reading-session tracker shared by the TXT / EPUB / PDF reader activities and
- * the TTS playback service.
+ * Real reading-session tracker shared by TXT / EPUB / PDF reader activities and TTS playback.
  *
- * Time is counted only while a reader activity is resumed OR TTS is actively playing,
- * and a given wall-clock moment is never counted twice when both are active for the
- * same book. Duration uses the monotonic clock; start_at / end_at use wall time.
- * Each completed span becomes one reading_sessions row with the local start hour and
- * local date; hourly / daily reporting splits spans across natural boundaries later.
+ * 1.13.0口径说明：
+ * - 前台阅读（source="foreground"）与后台 TTS 听书（source="tts"）严格分开记录，互不重叠计费。
+ * - 当同一本书同时在前台打开且开启 TTS 时，优先计入 foreground；切到后台/锁屏后自动切为 tts 会话。
+ * - 单次时长使用 SystemClock.elapsedRealtime() 单调时钟计算，避免系统时间跳变；不足 1 秒不落库。
  */
 public final class ReadingStatsTracker {
-    /** Spans shorter than this are treated as accidental taps and are never recorded. */
     static final long MIN_SESSION_MS = 1000L;
 
     private static final ReadingStatsTracker INSTANCE = new ReadingStatsTracker();
@@ -29,18 +26,16 @@ public final class ReadingStatsTracker {
 
     private Context appContext;
 
-    // Currently open session (single book at a time)
     private long sessionBookId = -1L;
     private long sessionStartMono = 0L;
     private long sessionStartWall = 0L;
     private int pendingPages = 0;
     private int pendingChars = 0;
+    private String sessionSource = ReadingSessionRecord.SOURCE_FOREGROUND;
 
-    // Foreground reader state
     private boolean screenActive = false;
     private long screenBookId = -1L;
 
-    // TTS playback state (service-reported)
     private boolean ttsPlaying = false;
     private long ttsBookId = -1L;
 
@@ -61,43 +56,33 @@ public final class ReadingStatsTracker {
         return System.currentTimeMillis();
     }
 
-    /** Called from reader activities in onResume(). */
     public synchronized void onReaderResumed(Context ctx, long bookId) {
         ensureContext(ctx);
         if (bookId < 0L) return;
         screenActive = true;
         screenBookId = bookId;
-        if (sessionBookId != bookId) {
+        if (sessionBookId != bookId || !ReadingSessionRecord.SOURCE_FOREGROUND.equals(sessionSource)) {
             long mono = nowMono();
             long wall = nowWall();
             flushAndCloseLocked(mono, wall);
-            openSessionLocked(bookId, mono, wall);
+            openSessionLocked(bookId, mono, wall, ReadingSessionRecord.SOURCE_FOREGROUND);
         }
     }
 
-    /** Called from reader activities in onPause(). */
     public synchronized void onReaderPaused(Context ctx, long bookId) {
         ensureContext(ctx);
         if (bookId < 0L) return;
         if (!screenActive || screenBookId != bookId) return;
         screenActive = false;
         screenBookId = -1L;
-        if (ttsPlaying && ttsBookId == sessionBookId && sessionBookId >= 0L) {
-            // Background TTS keeps reading the same book; keep the session running.
-            return;
-        }
         long mono = nowMono();
         long wall = nowWall();
         flushAndCloseLocked(mono, wall);
         if (ttsPlaying && ttsBookId >= 0L) {
-            openSessionLocked(ttsBookId, mono, wall);
+            openSessionLocked(ttsBookId, mono, wall, ReadingSessionRecord.SOURCE_TTS);
         }
     }
 
-    /**
-     * Called by TtsPlaybackService whenever playback starts / pauses / stops / fails.
-     * bookId is the book currently loaded in the TTS service.
-     */
     public synchronized void onTtsState(Context ctx, long bookId, boolean playing) {
         ensureContext(ctx);
         if (playing) {
@@ -105,11 +90,11 @@ public final class ReadingStatsTracker {
             if (ttsPlaying && ttsBookId == bookId) return;
             ttsPlaying = true;
             ttsBookId = bookId;
-            if (!screenActive && sessionBookId != bookId) {
+            if (!screenActive && (sessionBookId != bookId || !ReadingSessionRecord.SOURCE_TTS.equals(sessionSource))) {
                 long mono = nowMono();
                 long wall = nowWall();
                 flushAndCloseLocked(mono, wall);
-                openSessionLocked(bookId, mono, wall);
+                openSessionLocked(bookId, mono, wall, ReadingSessionRecord.SOURCE_TTS);
             }
         } else {
             if (!ttsPlaying) return;
@@ -117,31 +102,32 @@ public final class ReadingStatsTracker {
             ttsPlaying = false;
             ttsBookId = -1L;
             if (screenActive && screenBookId == sessionBookId && sessionBookId >= 0L) {
-                // Foreground reading continues; the open session already covers this time.
                 return;
             }
-            flushAndCloseLocked(nowMono(), nowWall());
+            if (ReadingSessionRecord.SOURCE_TTS.equals(sessionSource)) {
+                flushAndCloseLocked(nowMono(), nowWall());
+            }
         }
     }
 
-    /** Called whenever the reader shows a new page because of a page turn / chapter jump / TTS auto-flip. */
     public synchronized void onPageTurn(long bookId) {
         if (bookId < 0L || sessionBookId != bookId) return;
         pendingPages++;
     }
 
-    /** Called with the real character count of the page that was just turned to. */
     public synchronized void onCharsRead(long bookId, int chars) {
         if (bookId < 0L || chars <= 0 || sessionBookId != bookId) return;
         pendingChars += chars;
     }
 
-    private void openSessionLocked(long bookId, long mono, long wall) {
+    private void openSessionLocked(long bookId, long mono, long wall, String source) {
         sessionBookId = bookId;
         sessionStartMono = mono;
         sessionStartWall = wall;
         pendingPages = 0;
         pendingChars = 0;
+        sessionSource = ReadingSessionRecord.SOURCE_TTS.equals(source)
+                ? ReadingSessionRecord.SOURCE_TTS : ReadingSessionRecord.SOURCE_FOREGROUND;
     }
 
     private void flushAndCloseLocked(long mono, long wall) {
@@ -151,16 +137,21 @@ public final class ReadingStatsTracker {
             int pages = pendingPages;
             int chars = pendingChars;
             long bookId = sessionBookId;
+            String source = sessionSource;
             if (duration >= MIN_SESSION_MS && appContext != null) {
                 long endAt = startAt + duration;
                 ZonedDateTime zdt = Instant.ofEpochMilli(startAt).atZone(ZoneId.systemDefault());
                 String dateKey = zdt.toLocalDate().toString();
                 int hour = zdt.getHour();
-                try {
-                    BookDatabaseHelper.getInstance(appContext).insertReadingSession(
-                            bookId, startAt, endAt, duration, pages, chars, hour, dateKey);
-                } catch (Throwable ignored) {
-                }
+                final Context dbCtx = appContext;
+                // Record asynchronously to avoid blocking main thread (1.14 StrictMode friendly).
+                new Thread(() -> {
+                    try {
+                        BookDatabaseHelper.getInstance(dbCtx).insertReadingSession(
+                                bookId, startAt, endAt, duration, pages, chars, hour, dateKey, source);
+                    } catch (Throwable ignored) {
+                    }
+                }, "stats-flush").start();
             }
         }
         sessionBookId = -1L;
@@ -168,5 +159,6 @@ public final class ReadingStatsTracker {
         sessionStartWall = 0L;
         pendingPages = 0;
         pendingChars = 0;
+        sessionSource = ReadingSessionRecord.SOURCE_FOREGROUND;
     }
 }

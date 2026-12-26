@@ -302,7 +302,9 @@ public class ReadingStatsActivity extends AppCompatActivity {
     private void renderOverview() {
         ReadingStats s = stats;
         tvTotalDuration.setText(ReadingFormat.duration(s.totalDurationMs));
-        tvTotalSub.setText(s.sessionCount + " 次阅读会话 · " + s.bookCountWithRecords + " 本有记录");
+        tvTotalSub.setText("前台阅读 " + ReadingFormat.duration(s.foregroundDurationMs)
+                + " · TTS 听书 " + ReadingFormat.duration(s.ttsDurationMs)
+                + " · " + s.sessionCount + " 次会话");
 
         tvStreakDays.setText(s.currentStreakDays + " 天");
         tvStreakSub.setText("最长连续 " + s.longestStreakDays + " 天");
@@ -665,7 +667,8 @@ public class ReadingStatsActivity extends AppCompatActivity {
         right.addView(tvTitle);
 
         StringBuilder meta = new StringBuilder();
-        meta.append("阅读 ").append(ReadingFormat.duration(e.durationMs))
+        meta.append(ReadingSessionRecord.SOURCE_TTS.equals(e.source) ? "TTS 听书 " : "前台阅读 ")
+                .append(ReadingFormat.duration(e.durationMs))
                 .append(" · 翻页 ").append(e.pagesRead).append(" 页");
         if (e.charsRead > 0) {
             meta.append(" · ").append(ReadingFormat.chars(e.charsRead));

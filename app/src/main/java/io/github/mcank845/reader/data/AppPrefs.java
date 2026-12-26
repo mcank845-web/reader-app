@@ -19,7 +19,11 @@ public final class AppPrefs {
     public static final String KEY_FILTER_MODE = "filter_mode"; // all | unread | reading | finished
     public static final String KEY_FONT_SIZE_SP = "font_size_sp";
     public static final String KEY_LINE_SPACING = "line_spacing";
-    public static final String KEY_FONT_FAMILY = "font_family"; // sans | serif | mono
+    public static final String KEY_MARGIN_HORIZONTAL_DP = "margin_horizontal_dp";
+    public static final String KEY_PARAGRAPH_SPACING_DP = "paragraph_spacing_dp";
+    public static final String KEY_FONT_FAMILY = "font_family"; // sans | serif | mono | custom
+    public static final String KEY_CUSTOM_FONT_PATH = "custom_font_path";
+    public static final String KEY_CUSTOM_FONT_NAME = "custom_font_name";
     public static final String KEY_READER_THEME = "reader_theme"; // paper | white | green | night
     public static final String KEY_READER_BG_PATH = "reader_bg_path";
     public static final String KEY_READER_BG_DIM = "reader_bg_dim";
@@ -115,6 +119,46 @@ public final class AppPrefs {
         prefs(ctx).edit().putFloat(KEY_LINE_SPACING, clamped).apply();
     }
 
+    public static int getMarginHorizontalDp(Context ctx) {
+        return Math.max(8, Math.min(48, prefs(ctx).getInt(KEY_MARGIN_HORIZONTAL_DP, 18)));
+    }
+
+    public static void setMarginHorizontalDp(Context ctx, int dp) {
+        int clamped = Math.max(8, Math.min(48, dp));
+        prefs(ctx).edit().putInt(KEY_MARGIN_HORIZONTAL_DP, clamped).apply();
+    }
+
+    public static int getParagraphSpacingDp(Context ctx) {
+        return Math.max(0, Math.min(24, prefs(ctx).getInt(KEY_PARAGRAPH_SPACING_DP, 0)));
+    }
+
+    public static void setParagraphSpacingDp(Context ctx, int dp) {
+        int clamped = Math.max(0, Math.min(24, dp));
+        prefs(ctx).edit().putInt(KEY_PARAGRAPH_SPACING_DP, clamped).apply();
+    }
+
+    public static String getCustomFontPath(Context ctx) {
+        String p = prefs(ctx).getString(KEY_CUSTOM_FONT_PATH, "");
+        return p == null ? "" : p.trim();
+    }
+
+    public static String getCustomFontName(Context ctx) {
+        String n = prefs(ctx).getString(KEY_CUSTOM_FONT_NAME, "");
+        return n == null ? "" : n.trim();
+    }
+
+    public static void setCustomFont(Context ctx, String path, String displayName) {
+        prefs(ctx).edit()
+                .putString(KEY_CUSTOM_FONT_PATH, path == null ? "" : path.trim())
+                .putString(KEY_CUSTOM_FONT_NAME, displayName == null ? "" : displayName.trim())
+                .apply();
+    }
+
+    public static boolean hasCustomFont(Context ctx) {
+        String p = getCustomFontPath(ctx);
+        return !p.isEmpty() && new File(p).isFile();
+    }
+
     public static String getFontFamily(Context ctx) {
         return prefs(ctx).getString(KEY_FONT_FAMILY, "sans");
     }
@@ -125,6 +169,10 @@ public final class AppPrefs {
 
     public static Typeface resolveTypeface(Context ctx) {
         String family = getFontFamily(ctx);
+        if ("custom".equals(family)) {
+            Typeface custom = io.github.mcank845.reader.util.ReaderFontController.loadCustomTypeface(ctx);
+            if (custom != null) return custom;
+        }
         if ("serif".equals(family)) {
             return Typeface.SERIF;
         }

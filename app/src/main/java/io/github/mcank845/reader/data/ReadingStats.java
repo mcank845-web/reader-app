@@ -18,6 +18,8 @@ public final class ReadingStats {
     };
 
     public long totalDurationMs;
+    public long foregroundDurationMs;
+    public long ttsDurationMs;
     public long totalPages;
     public long totalChars;
     public int sessionCount;
@@ -103,9 +105,16 @@ public final class ReadingStats {
         public final long durationMs;
         public final int pagesRead;
         public final int charsRead;
+        public final String source;
 
         public TimelineEntry(long bookId, String bookTitle, long startAt, long endAt,
                              long durationMs, int pagesRead, int charsRead) {
+            this(bookId, bookTitle, startAt, endAt, durationMs, pagesRead, charsRead,
+                    ReadingSessionRecord.SOURCE_FOREGROUND);
+        }
+
+        public TimelineEntry(long bookId, String bookTitle, long startAt, long endAt,
+                             long durationMs, int pagesRead, int charsRead, String source) {
             this.bookId = bookId;
             this.bookTitle = bookTitle;
             this.startAt = startAt;
@@ -113,6 +122,8 @@ public final class ReadingStats {
             this.durationMs = durationMs;
             this.pagesRead = pagesRead;
             this.charsRead = charsRead;
+            this.source = ReadingSessionRecord.SOURCE_TTS.equals(source)
+                    ? ReadingSessionRecord.SOURCE_TTS : ReadingSessionRecord.SOURCE_FOREGROUND;
         }
     }
 }

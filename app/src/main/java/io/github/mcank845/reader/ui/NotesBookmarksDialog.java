@@ -147,11 +147,11 @@ public final class NotesBookmarksDialog {
                 .setPositiveButton("编辑", (d, w) ->
                         openNoteEditor(activity, null, note.chapterIndex, note.chapterTitle,
                                 note.startOffset, note.endOffset, note.quoteText, note, null, onChanged))
-                .setNegativeButton("删除", (d, w) -> {
+                .setNegativeButton("删除", (d, w) -> confirmDelete(activity, "确认删除这条备注？", () -> {
                     BookDatabaseHelper.getInstance(activity).deleteNote(note.id);
                     Toast.makeText(activity, "已删除备注", Toast.LENGTH_SHORT).show();
                     if (onChanged != null) onChanged.run();
-                })
+                }))
                 .setNeutralButton("关闭", null)
                 .show();
     }
@@ -320,26 +320,59 @@ public final class NotesBookmarksDialog {
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         MaterialButton btnExport = new MaterialButton(activity);
-        btnExport.setText("导出 MD/TXT");
+        btnExport.setText("导出/分享");
         btnExport.setTextColor(activity.getColor(R.color.archive_on_accent));
         btnExport.setBackgroundColor(activity.getColor(R.color.archive_accent));
         btnExport.setOnClickListener(v -> {
             dialog.dismiss();
             new AlertDialog.Builder(activity)
-                    .setTitle("选择导出格式")
-                    .setItems(new String[]{"Markdown (.md)", "纯文本 (.txt)"}, (d, which) ->
-                            host.requestExportNotes(which == 0))
+                    .setTitle("导出或分享笔记")
+                    .setItems(new String[]{
+                            "导出到文件 (Markdown .md)",
+                            "导出到文件 (纯文本 .txt)",
+                            "系统分享 (Markdown .md)",
+                            "系统分享 (纯文本 .txt)"
+                    }, (d, which) -> {
+                        if (which == 0) host.requestExportNotes(true);
+                        else if (which == 1) host.requestExportNotes(false);
+                        else shareNotesFile(activity, book, which == 2);
+                    })
                     .show();
         });
         header.addView(btnExport);
         root.addView(header);
+
+        // 1.13.0 Search box + scope toggle + type filter pills
+        LinearLayout searchRow = new LinearLayout(activity);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srLp.topMargin = (int) (10 * dp);
+
+        EditText etFilter = new EditText(activity);
+        etFilter.setHint("搜索章节 / 摘录 / 备注关键词");
+        etFilter.setSingleLine(true);
+        etFilter.setTextSize(13f);
+        etFilter.setTextColor(activity.getColor(R.color.archive_text_primary));
+        etFilter.setHintTextColor(activity.getColor(R.color.archive_text_muted));
+        etFilter.setBackgroundResource(R.drawable.bg_archive_input);
+        int ep = (int) (10 * dp);
+        etFilter.setPadding(ep, (int) (7 * dp), ep, (int) (7 * dp));
+        searchRow.addView(etFilter, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView btnScope = makeTabPill(activity, "仅本书", dp);
+        LinearLayout.LayoutParams scopeLp = new LinearLayout.LayoutParams((int) (72 * dp), (int) (36 * dp));
+        scopeLp.leftMargin = (int) (8 * dp);
+        searchRow.addView(btnScope, scopeLp);
+        root.addView(searchRow, srLp);
 
         // Two clean pill tabs: 备注列表 / 段落书签
         LinearLayout tabRow = new LinearLayout(activity);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams tabRowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tabRowLp.topMargin = (int) (10 * dp);
+        tabRowLp.topMargin = (int) (8 * dp);
 
         TextView tabNotes = makeTabPill(activity, "备注 (" + notes.size() + ")", dp);
         TextView tabBookmarks = makeTabPill(activity, "段落书签 (" + bookmarks.size() + ")", dp);
@@ -356,34 +389,74 @@ public final class NotesBookmarksDialog {
         list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, (int) (340 * dp));
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (320 * dp));
         slp.topMargin = (int) (10 * dp);
         root.addView(scroll, slp);
 
         SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
         final int[] currentTab = {initialTab};
+        final boolean[] allBooksScope = {false};
 
         Runnable renderList = new Runnable() {
             @Override
             public void run() {
                 list.removeAllViews();
                 boolean showingNotes = (currentTab[0] == 0);
+                String kw = etFilter.getText() == null ? "" : etFilter.getText().toString().trim().toLowerCase(Locale.ROOT);
+                btnScope.setText(allBooksScope[0] ? "全部书" : "仅本书");
+                btnScope.setTextColor(activity.getColor(allBooksScope[0] ? R.color.archive_accent : R.color.archive_text_secondary));
                 tabNotes.setTextColor(activity.getColor(showingNotes ? R.color.archive_accent : R.color.archive_text_secondary));
                 tabBookmarks.setTextColor(activity.getColor(!showingNotes ? R.color.archive_accent : R.color.archive_text_secondary));
 
-                List<BookNoteRecord> curNotes = db.listNotes(book.id);
-                List<BookBookmarkRecord> curBms = db.listBookmarks(book.id);
+                List<BookNoteRecord> rawNotes = new ArrayList<>();
+                List<BookBookmarkRecord> rawBms = new ArrayList<>();
+                java.util.Map<Long, String> bookTitles = new java.util.HashMap<>();
+                if (allBooksScope[0]) {
+                    for (BookRecord b : db.listBooks()) {
+                        bookTitles.put(b.id, b.title);
+                        rawNotes.addAll(db.listNotes(b.id));
+                        rawBms.addAll(db.listBookmarks(b.id));
+                    }
+                } else {
+                    bookTitles.put(book.id, book.title);
+                    rawNotes.addAll(db.listNotes(book.id));
+                    rawBms.addAll(db.listBookmarks(book.id));
+                }
+
+                List<BookNoteRecord> curNotes = new ArrayList<>();
+                for (BookNoteRecord n : rawNotes) {
+                    if (kw.isEmpty() || containsIgnoreCase(n.chapterTitle, kw)
+                            || containsIgnoreCase(n.quoteText, kw)
+                            || containsIgnoreCase(n.noteText, kw)
+                            || containsIgnoreCase(bookTitles.get(n.bookId), kw)) {
+                        curNotes.add(n);
+                    }
+                }
+                List<BookBookmarkRecord> curBms = new ArrayList<>();
+                for (BookBookmarkRecord b : rawBms) {
+                    if (kw.isEmpty() || containsIgnoreCase(b.chapterTitle, kw)
+                            || containsIgnoreCase(b.snippet, kw)
+                            || containsIgnoreCase(bookTitles.get(b.bookId), kw)) {
+                        curBms.add(b);
+                    }
+                }
                 tabNotes.setText("备注 (" + curNotes.size() + ")");
                 tabBookmarks.setText("段落书签 (" + curBms.size() + ")");
 
                 if (showingNotes) {
                     if (curNotes.isEmpty()) {
-                        addEmptyHint(activity, list, "暂无备注，长按正文划词后点「写备注」即可添加", dp);
+                        addEmptyHint(activity, list, kw.isEmpty()
+                                ? "暂无备注，长按正文划词后点「写备注」即可添加"
+                                : "没有匹配「" + kw + "」的备注", dp);
                     } else {
                         for (BookNoteRecord n : curNotes) {
                             LinearLayout card = makeCard(activity, list, dp);
                             TextView tvMeta = new TextView(activity);
-                            tvMeta.setText((n.chapterTitle.isEmpty() ? ("第 " + (n.chapterIndex + 1) + " 章") : n.chapterTitle)
+                            String bPrefix = allBooksScope[0]
+                                    ? ("《" + (bookTitles.get(n.bookId) == null ? "未知" : bookTitles.get(n.bookId)) + "》· ")
+                                    : "";
+                            tvMeta.setText(bPrefix
+                                    + (n.chapterTitle.isEmpty() ? ("第 " + (n.chapterIndex + 1) + " 章") : n.chapterTitle)
                                     + " · " + sdf.format(new Date(n.createdAt)));
                             tvMeta.setTextColor(activity.getColor(R.color.archive_accent));
                             tvMeta.setTextSize(11f);
@@ -408,43 +481,54 @@ public final class NotesBookmarksDialog {
                             }
 
                             LinearLayout ops = makeCardOpsRow(activity, dp);
-                            TextView btnJump = makeOpBtn(activity, "跳转", R.color.archive_accent, dp);
-                            btnJump.setOnClickListener(v -> {
-                                dialog.dismiss();
-                                host.jumpToPosition(n.chapterIndex, n.startOffset);
-                            });
+                            if (n.bookId == book.id) {
+                                TextView btnJump = makeOpBtn(activity, "跳转", R.color.archive_accent, dp);
+                                btnJump.setOnClickListener(v -> {
+                                    dialog.dismiss();
+                                    host.jumpToPosition(n.chapterIndex, n.startOffset);
+                                });
+                                ops.addView(btnJump);
+                            }
                             TextView btnEdit = makeOpBtn(activity, "编辑", R.color.archive_text_primary, dp);
                             btnEdit.setOnClickListener(v -> {
                                 dialog.dismiss();
-                                openNoteEditor(activity, book, n.chapterIndex, n.chapterTitle,
-                                        n.startOffset, n.endOffset, n.quoteText, n, host.getCurrentChapterText(),
+                                openNoteEditor(activity, n.bookId == book.id ? book : null, n.chapterIndex, n.chapterTitle,
+                                        n.startOffset, n.endOffset, n.quoteText, n,
+                                        n.bookId == book.id ? host.getCurrentChapterText() : null,
                                         host::onNotesChanged);
                             });
                             TextView btnDel = makeOpBtn(activity, "删除", R.color.archive_text_secondary, dp);
-                            btnDel.setOnClickListener(v -> {
+                            btnDel.setOnClickListener(v -> confirmDelete(activity, "确认删除这条备注？", () -> {
                                 db.deleteNote(n.id);
                                 host.onNotesChanged();
                                 run();
-                            });
-                            ops.addView(btnJump);
+                            }));
                             ops.addView(btnEdit);
                             ops.addView(btnDel);
                             card.addView(ops);
 
-                            card.setOnClickListener(v -> {
-                                dialog.dismiss();
-                                host.jumpToPosition(n.chapterIndex, n.startOffset);
-                            });
+                            if (n.bookId == book.id) {
+                                card.setOnClickListener(v -> {
+                                    dialog.dismiss();
+                                    host.jumpToPosition(n.chapterIndex, n.startOffset);
+                                });
+                            }
                         }
                     }
                 } else {
                     if (curBms.isEmpty()) {
-                        addEmptyHint(activity, list, "暂无段落书签，长按正文划词后点「标记段落」即可添加", dp);
+                        addEmptyHint(activity, list, kw.isEmpty()
+                                ? "暂无段落书签，长按正文划词后点「标记段落」即可添加"
+                                : "没有匹配「" + kw + "」的书签", dp);
                     } else {
                         for (BookBookmarkRecord b : curBms) {
                             LinearLayout card = makeCard(activity, list, dp);
                             TextView tvMeta = new TextView(activity);
-                            tvMeta.setText((b.chapterTitle.isEmpty() ? ("第 " + (b.chapterIndex + 1) + " 章") : b.chapterTitle)
+                            String bPrefix = allBooksScope[0]
+                                    ? ("《" + (bookTitles.get(b.bookId) == null ? "未知" : bookTitles.get(b.bookId)) + "》· ")
+                                    : "";
+                            tvMeta.setText(bPrefix
+                                    + (b.chapterTitle.isEmpty() ? ("第 " + (b.chapterIndex + 1) + " 章") : b.chapterTitle)
                                     + " · " + sdf.format(new Date(b.createdAt)));
                             tvMeta.setTextColor(activity.getColor(R.color.archive_info));
                             tvMeta.setTextSize(11f);
@@ -459,30 +543,44 @@ public final class NotesBookmarksDialog {
                             card.addView(tvS);
 
                             LinearLayout ops = makeCardOpsRow(activity, dp);
-                            TextView btnJump = makeOpBtn(activity, "传送到该段", R.color.archive_accent, dp);
-                            btnJump.setOnClickListener(v -> {
-                                dialog.dismiss();
-                                host.jumpToPosition(b.chapterIndex, b.offset);
-                            });
+                            if (b.bookId == book.id) {
+                                TextView btnJump = makeOpBtn(activity, "传送到该段", R.color.archive_accent, dp);
+                                btnJump.setOnClickListener(v -> {
+                                    dialog.dismiss();
+                                    host.jumpToPosition(b.chapterIndex, b.offset);
+                                });
+                                ops.addView(btnJump);
+                            }
                             TextView btnDel = makeOpBtn(activity, "删除", R.color.archive_text_secondary, dp);
-                            btnDel.setOnClickListener(v -> {
+                            btnDel.setOnClickListener(v -> confirmDelete(activity, "确认删除这条段落书签？", () -> {
                                 db.deleteBookmark(b.id);
                                 host.onNotesChanged();
                                 run();
-                            });
-                            ops.addView(btnJump);
+                            }));
                             ops.addView(btnDel);
                             card.addView(ops);
 
-                            card.setOnClickListener(v -> {
-                                dialog.dismiss();
-                                host.jumpToPosition(b.chapterIndex, b.offset);
-                            });
+                            if (b.bookId == book.id) {
+                                card.setOnClickListener(v -> {
+                                    dialog.dismiss();
+                                    host.jumpToPosition(b.chapterIndex, b.offset);
+                                });
+                            }
                         }
                     }
                 }
             }
         };
+
+        etFilter.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) { renderList.run(); }
+        });
+        btnScope.setOnClickListener(v -> {
+            allBooksScope[0] = !allBooksScope[0];
+            renderList.run();
+        });
 
         tabNotes.setOnClickListener(v -> {
             currentTab[0] = 0;
@@ -566,5 +664,55 @@ public final class NotesBookmarksDialog {
         empty.setPadding(0, (int) (28 * dp), 0, (int) (28 * dp));
         empty.setGravity(Gravity.CENTER);
         list.addView(empty);
+    }
+
+    private static boolean containsIgnoreCase(String s, String lowerKw) {
+        return s != null && s.toLowerCase(Locale.ROOT).contains(lowerKw);
+    }
+
+    private static void confirmDelete(Activity activity, String message, Runnable onConfirm) {
+        new AlertDialog.Builder(activity)
+                .setTitle("确认删除")
+                .setMessage(message)
+                .setPositiveButton("删除", (d, w) -> {
+                    if (onConfirm != null) onConfirm.run();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static void shareNotesFile(Activity activity, BookRecord book, boolean markdown) {
+        if (book == null) return;
+        new Thread(() -> {
+            try {
+                BookDatabaseHelper db = BookDatabaseHelper.getInstance(activity);
+                List<BookNoteRecord> notes = db.listNotes(book.id);
+                List<BookBookmarkRecord> bms = db.listBookmarks(book.id);
+                String content = markdown
+                        ? io.github.mcank845.reader.util.NotesExportHelper.formatMarkdown(
+                                activity.getApplicationContext(), book, notes, bms)
+                        : io.github.mcank845.reader.util.NotesExportHelper.formatPlainText(
+                                activity.getApplicationContext(), book, notes, bms);
+                java.io.File dir = new java.io.File(activity.getCacheDir(), "exports");
+                if (!dir.exists()) //noinspection ResultOfMethodCallIgnored
+                    dir.mkdirs();
+                String ext = markdown ? ".md" : ".txt";
+                java.io.File out = new java.io.File(dir, "notes_" + book.id + ext);
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                    fos.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                        activity, activity.getPackageName() + ".fileprovider", out);
+                android.content.Intent share = new android.content.Intent(android.content.Intent.ACTION_SEND);
+                share.setType(markdown ? "text/markdown" : "text/plain");
+                share.putExtra(android.content.Intent.EXTRA_STREAM, uri);
+                share.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                activity.runOnUiThread(() -> activity.startActivity(
+                        android.content.Intent.createChooser(share, "分享笔记与书签")));
+            } catch (Throwable t) {
+                activity.runOnUiThread(() ->
+                        Toast.makeText(activity, "分享失败", Toast.LENGTH_SHORT).show());
+            }
+        }, "notes-share").start();
     }
 }
