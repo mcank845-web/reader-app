@@ -107,8 +107,20 @@ public class DownloadActivity extends AppCompatActivity {
         probeGeneration.incrementAndGet();
         probeExecutor.shutdownNow();
         if (webView != null) {
-            webView.stopLoading();
-            webView.destroy();
+            try {
+                webView.stopLoading();
+                webView.clearHistory();
+                webView.loadUrl("about:blank");
+                webView.setWebChromeClient(null);
+                webView.setWebViewClient(null);
+                if (webView.getParent() instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup) webView.getParent()).removeView(webView);
+                }
+                webView.removeAllViews();
+                webView.destroy();
+            } catch (Throwable ignored) {
+            }
+            webView = null;
         }
         super.onDestroy();
     }
@@ -121,9 +133,24 @@ public class DownloadActivity extends AppCompatActivity {
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
         ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        // 1.14.0 security hardening: block file/content access & mixed content.
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request == null || request.getUrl() == null) return true;
+                String host = request.getUrl().getHost();
+                int port = request.getUrl().getPort();
+                if ("127.0.0.1".equals(host) && port == TomatoService.WEB_PORT) {
+                    return false;
+                }
+                // Block unexpected external navigation inside downloader WebView.
+                return true;
+            }
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);

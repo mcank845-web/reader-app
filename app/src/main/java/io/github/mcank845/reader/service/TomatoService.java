@@ -100,10 +100,16 @@ public class TomatoService extends Service {
         super.onCreate();
         createNotificationChannel();
         Notification notif = buildNotification();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIF_ID, notif);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIF_ID, notif);
+            }
+        } catch (Throwable t) {
+            io.github.mcank845.reader.util.SafeLog.e(TAG, "startForeground failed", t);
+            stopSelf();
+            return;
         }
         autoImportScheduler = Executors.newSingleThreadScheduledExecutor();
         autoImportScheduler.scheduleWithFixedDelay(() -> {
@@ -112,6 +118,13 @@ public class TomatoService extends Service {
             } catch (Throwable ignored) {
             }
         }, 10, 15, TimeUnit.SECONDS);
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        io.github.mcank845.reader.util.SafeLog.w(TAG, "FGS timeout reached, stopping cleanly");
+        stopTomatoProcess();
+        stopSelf(startId);
     }
 
     @Override
@@ -158,6 +171,10 @@ public class TomatoService extends Service {
     private void startTomatoProcess() {
         synchronized (processLock) {
             sLastError = "";
+            cleanupOrphanTomatoProcesses();
+            if (isLocalPortInUse(WEB_PORT)) {
+                io.github.mcank845.reader.util.SafeLog.w(TAG, "port " + WEB_PORT + " still in use before start");
+            }
             String nativeDir = getApplicationInfo().nativeLibraryDir;
             File bin = new File(nativeDir, "libtomato.so");
             if (!bin.exists()) {
@@ -267,6 +284,46 @@ public class TomatoService extends Service {
         if (drainThread != null) {
             drainThread.interrupt();
             drainThread = null;
+        }
+    }
+
+    /** Clean up stale libtomato.so processes owned by our own app UID (sandbox-safe, no shell/root). */
+    private void cleanupOrphanTomatoProcesses() {
+        int myPid = android.os.Process.myPid();
+        File proc = new File("/proc");
+        File[] children = proc.listFiles();
+        if (children == null) return;
+        for (File entry : children) {
+            String name = entry.getName();
+            if (name.isEmpty() || !Character.isDigit(name.charAt(0))) continue;
+            int pid;
+            try {
+                pid = Integer.parseInt(name);
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            if (pid == myPid || pid <= 0) continue;
+            File cmdline = new File(entry, "cmdline");
+            try (InputStream is = new java.io.FileInputStream(cmdline)) {
+                byte[] buf = new byte[512];
+                int n = is.read(buf);
+                if (n <= 0) continue;
+                String cmd = new String(buf, 0, n, java.nio.charset.StandardCharsets.UTF_8);
+                if (cmd.contains("libtomato.so") && cmd.contains(getPackageName())) {
+                    android.os.Process.killProcess(pid);
+                    io.github.mcank845.reader.util.SafeLog.i(TAG, "cleaned orphan tomato pid=" + pid);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static boolean isLocalPortInUse(int port) {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 150);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 

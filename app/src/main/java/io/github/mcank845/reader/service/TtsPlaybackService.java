@@ -699,15 +699,32 @@ public class TtsPlaybackService extends Service {
 
     private void startForegroundCompat() {
         Notification n = buildNotification();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        } else {
-            startForeground(NOTIFICATION_ID, n);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFICATION_ID, n);
+            }
+        } catch (Throwable t) {
+            io.github.mcank845.reader.util.SafeLog.e("TtsPlaybackService", "startForeground failed", t);
         }
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        io.github.mcank845.reader.util.SafeLog.w("TtsPlaybackService", "FGS timeout reached, stopping TTS");
+        stopPlayback();
+        stopSelf(startId);
     }
 
     private void updateNotification() {
         if (!active) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && androidx.core.content.ContextCompat.checkSelfPermission(
+                this, android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) {
             nm.notify(NOTIFICATION_ID, buildNotification());

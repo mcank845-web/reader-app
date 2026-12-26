@@ -342,6 +342,45 @@ public final class TxtEngine {
         return new CharsetInfo(Charset.forName("GB18030"), 0);
     }
 
+    /**
+     * 1.14.0 Pure-Java cross-chunk byte decoder that carries incomplete trailing multi-byte
+     * sequences into the next chunk so UTF-8 / GB18030 / GBK text never garbles at chunk edges.
+     */
+    public static final class ChunkDecodeResult {
+        public final String text;
+        public final byte[] carry;
+
+        public ChunkDecodeResult(String text, byte[] carry) {
+            this.text = text;
+            this.carry = carry;
+        }
+    }
+
+    public static ChunkDecodeResult decodeChunkWithCarry(byte[] chunk, int chunkLen,
+                                                         byte[] prevCarry, Charset charset) {
+        int cLen = prevCarry == null ? 0 : prevCarry.length;
+        int bLen = chunk == null ? 0 : Math.max(0, Math.min(chunk.length, chunkLen));
+        byte[] merged = new byte[cLen + bLen];
+        if (cLen > 0) System.arraycopy(prevCarry, 0, merged, 0, cLen);
+        if (bLen > 0) System.arraycopy(chunk, 0, merged, cLen, bLen);
+        if (merged.length == 0) return new ChunkDecodeResult("", new byte[0]);
+
+        Charset cs = charset == null ? StandardCharsets.UTF_8 : charset;
+        CharsetDecoder decoder = cs.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE);
+        ByteBuffer in = ByteBuffer.wrap(merged);
+        java.nio.CharBuffer out = java.nio.CharBuffer.allocate(merged.length + 16);
+        decoder.decode(in, out, false);
+        int leftover = in.remaining();
+        byte[] carry = new byte[leftover];
+        if (leftover > 0) {
+            in.get(carry);
+        }
+        out.flip();
+        return new ChunkDecodeResult(out.toString(), carry);
+    }
+
     private static boolean isValidUtf8(byte[] data, int len) {
         CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)

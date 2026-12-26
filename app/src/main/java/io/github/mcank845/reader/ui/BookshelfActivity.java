@@ -1241,7 +1241,30 @@ public class BookshelfActivity extends AppCompatActivity implements BookshelfAda
 
     @Override
     public void onBookClick(BookRecord book) {
-        BookRouter.open(this, book);
+        if (book == null) return;
+        executor.execute(() -> {
+            boolean exists = book.filePath != null && !book.filePath.isEmpty()
+                    && new File(book.filePath).isFile();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (exists) {
+                    BookRouter.open(this, book);
+                } else {
+                    new AlertDialog.Builder(this)
+                            .setTitle("文件已丢失")
+                            .setMessage("找不到《" + book.title + "》的本地副本，可能是文件被移动或权限已失效。你可以重新选择该文件导入，或从书架移除记录。")
+                            .setPositiveButton("重新选择文件", (d, w) -> launchFilePicker())
+                            .setNegativeButton("移除记录", (d, w) -> {
+                                executor.execute(() -> {
+                                    db.deleteBook(book.id);
+                                    runOnUiThread(this::refreshBooks);
+                                });
+                            })
+                            .setNeutralButton("取消", null)
+                            .show();
+                }
+            });
+        });
     }
 
     @Override

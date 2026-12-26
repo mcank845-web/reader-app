@@ -7,15 +7,19 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 /**
- * OpenAI-compatible /v1/audio/speech HTTP client. Never logs API keys or book text.
+ * OpenAI-compatible /v1/audio/speech HTTP client.
+ * 1.14.0: bounded exponential backoff retry on HTTP 429 / 5xx / transient timeouts,
+ * and strict error redaction so API keys or secrets never reach logs or UI toasts.
  */
 public final class TtsHttpClient {
     private static final int CONNECT_TIMEOUT_MS = 12_000;
     private static final int READ_TIMEOUT_MS = 35_000;
+    private static final int MAX_ATTEMPTS = 3;
 
     private TtsHttpClient() {
     }
@@ -42,6 +46,38 @@ public final class TtsHttpClient {
         if (endpoint.isEmpty()) {
             throw new IOException("请先在设置中配置语音接口 Base URL");
         }
+        IOException lastError = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                return synthesizeOnce(endpoint, apiKey, model, voice, speed, inputText);
+            } catch (RetryableHttpException ex) {
+                lastError = ex;
+                if (attempt >= MAX_ATTEMPTS) break;
+                long sleepMs = ex.retryAfterMs > 0
+                        ? Math.min(10_000L, ex.retryAfterMs)
+                        : (800L * (1L << (attempt - 1)));
+                try {
+                    Thread.sleep(sleepMs);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("语音请求已取消", ie);
+                }
+            } catch (SocketTimeoutException te) {
+                lastError = te;
+                if (attempt >= MAX_ATTEMPTS) break;
+                try {
+                    Thread.sleep(700L * attempt);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("语音请求已取消", ie);
+                }
+            }
+        }
+        throw lastError != null ? lastError : new IOException("语音合成失败");
+    }
+
+    private static byte[] synthesizeOnce(String endpoint, String apiKey, String model, String voice,
+                                         float speed, String inputText) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
         conn.setRequestMethod("POST");
         conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
@@ -80,19 +116,33 @@ public final class TtsHttpClient {
                 try (InputStream es = conn.getErrorStream()) {
                     if (es != null) {
                         byte[] eb = readAll(es);
-                        err = new String(eb, StandardCharsets.UTF_8);
-                        if (err.length() > 160) err = err.substring(0, 160);
+                        err = SafeLog.redact(new String(eb, StandardCharsets.UTF_8));
                     }
                 } catch (Throwable ignored) {
+                }
+                if (code == 429 || (code >= 500 && code <= 599)) {
+                    long retryMs = parseRetryAfterMs(conn.getHeaderField("Retry-After"));
+                    throw new RetryableHttpException(
+                            "HTTP " + code + (err.isEmpty() ? "" : ": " + err), retryMs);
                 }
                 throw new IOException("HTTP " + code + (err.isEmpty() ? "" : ": " + err));
             }
         } catch (IOException e) {
             throw e;
         } catch (Exception e) {
-            throw new IOException("请求构建失败: " + e.getMessage(), e);
+            throw new IOException("请求构建失败: " + e.getClass().getSimpleName(), e);
         } finally {
             conn.disconnect();
+        }
+    }
+
+    private static long parseRetryAfterMs(String header) {
+        if (header == null || header.trim().isEmpty()) return 0L;
+        try {
+            long sec = Long.parseLong(header.trim());
+            return sec > 0 ? Math.min(10_000L, sec * 1000L) : 0L;
+        } catch (Throwable ignored) {
+            return 0L;
         }
     }
 
@@ -104,5 +154,14 @@ public final class TtsHttpClient {
             bos.write(buf, 0, n);
         }
         return bos.toByteArray();
+    }
+
+    private static final class RetryableHttpException extends IOException {
+        final long retryAfterMs;
+
+        RetryableHttpException(String message, long retryAfterMs) {
+            super(message);
+            this.retryAfterMs = retryAfterMs;
+        }
     }
 }

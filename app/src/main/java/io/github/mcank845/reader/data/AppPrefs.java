@@ -305,11 +305,20 @@ public final class AppPrefs {
     }
 
     public static String getTtsApiKey(Context ctx) {
-        return prefs(ctx).getString(KEY_TTS_API_KEY, "");
+        String raw = prefs(ctx).getString(KEY_TTS_API_KEY, "");
+        if (raw == null || raw.isEmpty()) return "";
+        String dec = io.github.mcank845.reader.util.KeystoreSecretBox.decrypt(raw);
+        // Transparent one-way upgrade from legacy plaintext preference
+        if (!dec.isEmpty() && !io.github.mcank845.reader.util.KeystoreSecretBox.isEncrypted(raw)) {
+            setTtsApiKey(ctx, dec);
+        }
+        return dec;
     }
 
     public static void setTtsApiKey(Context ctx, String apiKey) {
-        prefs(ctx).edit().putString(KEY_TTS_API_KEY, apiKey == null ? "" : apiKey.trim()).apply();
+        String clean = apiKey == null ? "" : apiKey.trim();
+        String stored = clean.isEmpty() ? "" : io.github.mcank845.reader.util.KeystoreSecretBox.encrypt(clean);
+        prefs(ctx).edit().putString(KEY_TTS_API_KEY, stored).apply();
     }
 
     public static String getTtsModel(Context ctx) {

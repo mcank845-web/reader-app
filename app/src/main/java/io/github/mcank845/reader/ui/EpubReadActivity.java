@@ -463,6 +463,11 @@ public class EpubReadActivity extends AppCompatActivity {
         executor.execute(() -> {
             try {
                 File epubFile = new File(bookRecord.filePath);
+                io.github.mcank845.reader.util.EpubSafetyGuard.CheckResult safety =
+                        io.github.mcank845.reader.util.EpubSafetyGuard.validate(epubFile);
+                if (!safety.safe) {
+                    throw new IllegalStateException(safety.reason == null ? "EPUB 安全校验未通过" : safety.reason);
+                }
                 EpubBook opened = EpubKit.open(epubFile);
                 int count = opened.getChapterCount();
                 List<TocNode> tocTree = opened.getToc();

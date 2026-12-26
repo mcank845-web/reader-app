@@ -690,14 +690,21 @@ public class TxtReadActivity extends AppCompatActivity {
         progressBar.setVisibility(View.VISIBLE);
         executor.execute(() -> {
             try {
-                TxtEngine.Index idx = TxtEngine.indexFile(new File(book.filePath),
-                        book.txtSplitRule == null ? "" : book.txtSplitRule);
-                int targetChapter = Math.max(0, Math.min(currentChapter, Math.max(0, idx.chapters.size() - 1)));
-                String text = TxtEngine.readChapter(idx, targetChapter);
+                File txtFile = new File(book.filePath);
+                String ruleSpec = book.txtSplitRule == null ? "" : book.txtSplitRule;
+                TxtEngine.Index idx = io.github.mcank845.reader.util.TxtIndexCache.load(
+                        getApplicationContext(), txtFile, ruleSpec);
+                if (idx == null) {
+                    idx = TxtEngine.indexFile(txtFile, ruleSpec);
+                    io.github.mcank845.reader.util.TxtIndexCache.save(getApplicationContext(), idx, ruleSpec);
+                }
+                final TxtEngine.Index loadedIdx = idx;
+                int targetChapter = Math.max(0, Math.min(currentChapter, Math.max(0, loadedIdx.chapters.size() - 1)));
+                String text = TxtEngine.readChapter(loadedIdx, targetChapter);
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
                     progressBar.setVisibility(View.GONE);
-                    index = idx;
+                    index = loadedIdx;
                     currentChapter = targetChapter;
                     currentChapterText = text;
                     reconcileTxtAnchors(targetChapter, text);

@@ -13,6 +13,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
+import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.card.MaterialCardView;
@@ -50,24 +51,86 @@ public final class BookshelfAdapter extends RecyclerView.Adapter<RecyclerView.Vi
 
     public BookshelfAdapter(Listener listener) {
         this.listener = listener;
+        setHasStableIds(true);
+    }
+
+    @Override
+    public long getItemId(int position) {
+        if (position < folders.size()) {
+            return -(folders.get(position).id + 1L);
+        }
+        return books.get(position - folders.size()).id;
     }
 
     public void submitData(List<FolderRecord> folderList, List<BookRecord> bookList) {
-        folders.clear();
+        final List<FolderRecord> oldFolders = new ArrayList<>(folders);
+        final List<BookRecord> oldBooks = new ArrayList<>(books);
+        final List<FolderRecord> newFolders = new ArrayList<>();
         if (folderList != null && !selectionMode) {
-            folders.addAll(folderList);
+            newFolders.addAll(folderList);
         }
-        books.clear();
+        final List<BookRecord> newBooks = new ArrayList<>();
         if (bookList != null) {
-            books.addAll(bookList);
+            newBooks.addAll(bookList);
         }
+        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override
+            public int getOldListSize() {
+                return oldFolders.size() + oldBooks.size();
+            }
+
+            @Override
+            public int getNewListSize() {
+                return newFolders.size() + newBooks.size();
+            }
+
+            @Override
+            public boolean areItemsTheSame(int oldPos, int newPos) {
+                boolean oldIsFolder = oldPos < oldFolders.size();
+                boolean newIsFolder = newPos < newFolders.size();
+                if (oldIsFolder != newIsFolder) return false;
+                if (oldIsFolder) {
+                    return oldFolders.get(oldPos).id == newFolders.get(newPos).id;
+                }
+                return oldBooks.get(oldPos - oldFolders.size()).id
+                        == newBooks.get(newPos - newFolders.size()).id;
+            }
+
+            @Override
+            public boolean areContentsTheSame(int oldPos, int newPos) {
+                if (oldPos < oldFolders.size()) {
+                    FolderRecord a = oldFolders.get(oldPos);
+                    FolderRecord b = newFolders.get(newPos);
+                    return a.bookCount == b.bookCount
+                            && eq(a.name, b.name)
+                            && eq(a.personalCoverPath, b.personalCoverPath);
+                }
+                BookRecord a = oldBooks.get(oldPos - oldFolders.size());
+                BookRecord b = newBooks.get(newPos - newFolders.size());
+                return eq(a.title, b.title)
+                        && eq(a.author, b.author)
+                        && eq(a.progressLabel, b.progressLabel)
+                        && eq(a.coverPath, b.coverPath)
+                        && eq(a.personalCoverPath, b.personalCoverPath)
+                        && eq(a.readingStatus, b.readingStatus)
+                        && a.lastReadAt == b.lastReadAt;
+            }
+        });
+        folders.clear();
+        folders.addAll(newFolders);
+        books.clear();
+        books.addAll(newBooks);
         // Drop selections that are no longer visible.
         Set<Long> visibleIds = new HashSet<>();
         for (BookRecord b : books) {
             visibleIds.add(b.id);
         }
         selectedBookIds.retainAll(visibleIds);
-        notifyDataSetChanged();
+        diff.dispatchUpdatesTo(this);
+    }
+
+    private static boolean eq(String a, String b) {
+        return a == null ? b == null : a.equals(b);
     }
 
     public void setSelectionMode(boolean enabled, List<FolderRecord> currentFolders) {
