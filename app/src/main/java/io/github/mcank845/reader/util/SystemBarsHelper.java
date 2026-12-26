@@ -5,6 +5,7 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 
 import androidx.core.graphics.Insets;
@@ -13,12 +14,18 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
+import java.lang.ref.WeakReference;
+import java.util.WeakHashMap;
+
 /**
  * Edge-to-edge system bar & display cutout inset helper for Android 15+ (targetSdk 35)
  * and Android 16/17 devices. Prevents toolbars, content, and bottom controls from
  * overlapping the status bar, punch-hole camera cutout, or gesture navigation bar.
  */
 public final class SystemBarsHelper {
+    private static final WeakHashMap<Activity, boolean[]> DESIRED_BAR_ICONS = new WeakHashMap<>();
+    private static final WeakHashMap<Activity, Boolean> FOCUS_LISTENER_ATTACHED = new WeakHashMap<>();
+
     private SystemBarsHelper() {
     }
 
@@ -49,7 +56,50 @@ public final class SystemBarsHelper {
     }
 
     public static void setSystemBarAppearance(Activity activity, boolean lightStatusBarIcons, boolean lightNavBarIcons) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        DESIRED_BAR_ICONS.put(activity, new boolean[]{lightStatusBarIcons, lightNavBarIcons});
+        applySystemBarAppearanceNow(activity, lightStatusBarIcons, lightNavBarIcons);
+
         Window window = activity.getWindow();
+        if (window == null) return;
+        View decorView = window.getDecorView();
+        WeakReference<Activity> ref = new WeakReference<>(activity);
+        // Re-apply after setContentView/first layout pass in case this was called early in onCreate.
+        decorView.post(() -> {
+            Activity a = ref.get();
+            if (a != null) reapplySystemBarAppearance(a);
+        });
+        if (!Boolean.TRUE.equals(FOCUS_LISTENER_ATTACHED.get(activity))) {
+            FOCUS_LISTENER_ATTACHED.put(activity, Boolean.TRUE);
+            ViewTreeObserver vto = decorView.getViewTreeObserver();
+            if (vto != null && vto.isAlive()) {
+                vto.addOnWindowFocusChangeListener(hasFocus -> {
+                    if (hasFocus) {
+                        Activity a = ref.get();
+                        if (a != null) reapplySystemBarAppearance(a);
+                    }
+                });
+            }
+        }
+    }
+
+    /** Re-applies the last requested system bar icon polarity (safe on resume / focus / SystemUI restart). */
+    public static void reapplySystemBarAppearance(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        boolean[] desired = DESIRED_BAR_ICONS.get(activity);
+        if (desired == null || desired.length < 2) return;
+        applySystemBarAppearanceNow(activity, desired[0], desired[1]);
+    }
+
+    public static void clearActivity(Activity activity) {
+        if (activity == null) return;
+        DESIRED_BAR_ICONS.remove(activity);
+        FOCUS_LISTENER_ATTACHED.remove(activity);
+    }
+
+    private static void applySystemBarAppearanceNow(Activity activity, boolean lightStatusBarIcons, boolean lightNavBarIcons) {
+        Window window = activity.getWindow();
+        if (window == null) return;
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
         if (controller != null) {
             // Note: API flag "lightStatusBars" means DARK icons on a LIGHT background.
